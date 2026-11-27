@@ -113,11 +113,13 @@ namespace RightLoom
         }
 
         internal string SetOverride(string summary, string path, string name, RegistryData desired,
-            string[] unmanagedCleanup = null)
+            string[] unmanagedCleanup = null, bool presenceOnly = false)
         {
             return WithHistory(delegate (List<Transaction> history)
             {
                 RegistryData current = registry.Read(false, path, name);
+                if (presenceOnly && (current != null) == (desired != null))
+                    return null;
                 List<RegistryOp> previous = history.Where(t => t.State == "active")
                     .SelectMany(t => t.RegistryOps).ToList();
                 List<string> prune = new List<string>();
@@ -214,7 +216,7 @@ namespace RightLoom
             });
         }
 
-        private string ApplyLocked(List<Transaction> history, string summary, IEnumerable<RegistryOp> requests,
+        internal string ApplyLocked(List<Transaction> history, string summary, IEnumerable<RegistryOp> requests,
             IEnumerable<string> pruneAfterWrite = null, string actionId = null,
             ActionDefinition old = null, ActionDefinition next = null, List<ActionBackup> actionsBefore = null,
             List<ActionDefinition> catalogAfter = null, string category = null)

@@ -205,7 +205,7 @@ namespace RightLoom.Tests
             }
         }
 
-        private sealed class FailOnce : IRegistryGateway
+        internal sealed class FailOnce : IRegistryGateway
         {
             private readonly IRegistryGateway inner;
             internal int Writes;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Win32;
 
 namespace RightLoom
@@ -30,7 +31,29 @@ namespace RightLoom
     {
         internal string Id;
         internal string FriendlyName;
+        internal string PackageName;
+        internal bool Packaged;
         internal VendorInfo Server;
+        internal VendorInfo Implementation;
+
+        internal string VendorName
+        {
+            get
+            {
+                VendorInfo source = Implementation ?? Server;
+                if (source.Microsoft)
+                    return "Microsoft";
+                if (!String.IsNullOrWhiteSpace(source.Company))
+                    return source.Company;
+                if (!String.IsNullOrWhiteSpace(source.Product))
+                    return source.Product;
+                if (!String.IsNullOrWhiteSpace(PackageName) && PackageName.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase))
+                    return "Microsoft";
+                if (!String.IsNullOrWhiteSpace(FriendlyName))
+                    return FriendlyName;
+                return String.IsNullOrWhiteSpace(PackageName) ? "来源未确认" : PackageName.Split('_')[0];
+            }
+        }
     }
 
     internal sealed class ClsidResolver
@@ -56,12 +79,35 @@ namespace RightLoom
             if (!cache.TryGetValue(id, out registration))
             {
                 string path = @"Classes\CLSID\" + id;
+                string classIndex = @"Classes\PackagedCom\ClassIndex\" + id;
+                string package = null;
+                foreach (bool machine in new[] { false, true })
+                {
+                    var data = registry.Gateway.Read(machine, classIndex, "PackageFullName") ??
+                        registry.Gateway.Read(machine, classIndex, "");
+                    package = data == null ? null : data.Scalar;
+                    if (String.IsNullOrWhiteSpace(package))
+                        package = registry.Gateway.SubKeys(machine, classIndex).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+                    if (!String.IsNullOrWhiteSpace(package))
+                        break;
+                }
                 registration = new ComRegistration
                 {
                     Id = id,
-                    FriendlyName = NativeMethods.ResolveTitle(registry.Text(path, "")),
+                    FriendlyName = NativeMethods.ResolveTitle(registry.Text(path, "") ?? registry.Text(classIndex, "DisplayName")),
+                    PackageName = package,
+                    Packaged = registry.Gateway.KeyExists(false, classIndex) || registry.Gateway.KeyExists(true, classIndex),
                     Server = vendors.Identify(registry.Text(path + @"\InprocServer32", ""))
                 };
+                // A managed extension can share Microsoft's CLR loader with
+                // every other managed extension. Its assembly owns the verbs.
+                if (String.Equals(System.IO.Path.GetFileName(registration.Server.Path), "mscoree.dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    Uri codeBase;
+                    if (Uri.TryCreate(registry.Text(path + @"\InprocServer32", "CodeBase"), UriKind.Absolute, out codeBase) &&
+                        codeBase.IsFile && !codeBase.IsUnc)
+                        registration.Implementation = vendors.Identify(codeBase.LocalPath);
+                }
                 cache.Add(id, registration);
             }
             return registration;

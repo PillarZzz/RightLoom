@@ -22,10 +22,10 @@ namespace RightLoom
                 throw new ArgumentException("请选择静态菜单项。");
         }
 
-        private string Change(string summary, string path, string name, string value)
+        private string Change(string summary, string path, string name, string value, bool presenceOnly = false)
         {
             string id = store.SetOverride(summary, path, name,
-                value == null ? null : RegistryData.From(RegistryValueKind.String, value));
+                value == null ? null : RegistryData.From(RegistryValueKind.String, value), presenceOnly: presenceOnly);
             if (id != null)
                 notify();
             return id;
@@ -75,21 +75,28 @@ namespace RightLoom
         {
             if (entry == null || !entry.IsCom || entry.Com.Id == null)
                 throw new ArgumentException("此扩展缺少有效的 CLSID。");
+            string id = SetClsidBlocked(entry.Com.Id, entry.Title, blocked);
             const string path = WindowsRegistryGateway.Blocked;
             entry.MachineBlocked = registry.Read(true, path, entry.Com.Id) != null;
             entry.UserBlocked = registry.Read(false, path, entry.Com.Id) != null;
-            if (!blocked && entry.MachineBlocked)
-                throw new InvalidOperationException("此扩展已由计算机屏蔽。");
-            if (blocked == entry.Blocked)
-            {
-                entry.Changed();
-                return null;
-            }
-            string id = Change((blocked ? "屏蔽扩展 · " : "恢复扩展 · ") + entry.Title,
-                path, entry.Com.Id, blocked ? "RightLoom: " + entry.Title : null);
-            entry.UserBlocked = blocked;
             entry.Changed();
             return id;
+        }
+
+        internal string SetClsidBlocked(string clsid, string friendlyName, bool blocked)
+        {
+            Guid guid;
+            if (!Guid.TryParse(clsid, out guid))
+                throw new ArgumentException("此扩展缺少有效的 CLSID。");
+            string id = guid.ToString("B").ToUpperInvariant();
+            const string path = WindowsRegistryGateway.Blocked;
+            bool machine = registry.Read(true, path, id) != null;
+            if (!blocked && machine)
+                throw new InvalidOperationException("此扩展已由计算机屏蔽。");
+            if (blocked == (machine || registry.Read(false, path, id) != null))
+                return null;
+            return Change((blocked ? "屏蔽扩展 · " : "恢复扩展 · ") + friendlyName,
+                path, id, blocked ? "RightLoom: " + friendlyName : null, true);
         }
     }
 }

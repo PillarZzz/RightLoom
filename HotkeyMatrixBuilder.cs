@@ -65,6 +65,11 @@ namespace RightLoom
         };
         private readonly List<HotkeyOwner> owners = new List<HotkeyOwner>();
 
+        internal static bool IsSystemVerb(string verb)
+        {
+            return SystemVerbs.Contains(verb);
+        }
+
         internal HotkeyMatrixBuilder(MenuScene scene, ProbeOutcome probe, MenuIndex index)
         {
             var entries = index.Entries.Where(e => (e.Scenes & scene) != 0 && e.Active).ToList();
@@ -76,25 +81,35 @@ namespace RightLoom
             }
             // Reserve verb matches first so an earlier title-only row cannot steal one.
             var reserved = new Dictionary<ProbeItem, MenuEntry>();
-            foreach (ProbeItem item in probe.Result.Items)
+            var items = probe.Result.Items.Where(i => !i.IsSeparator).ToList();
+            foreach (ProbeItem item in items)
             {
-                if (String.IsNullOrEmpty(item.Verb) || SystemVerbs.Contains(item.Verb))
+                if (item.IsModernCommand || String.IsNullOrEmpty(item.Verb) || SystemVerbs.Contains(item.Verb))
                     continue;
                 MenuEntry entry = Only(entries.Where(e => String.Equals(Path.GetFileName(e.Path), item.Verb,
                     StringComparison.OrdinalIgnoreCase)));
                 if (entry != null)
                     reserved.Add(item, entry);
             }
-            var unmatchedTitles = probe.Result.Items.Where(i => !reserved.ContainsKey(i) && !SystemVerbs.Contains(i.Verb))
+            var attributed = (probe.Result.Attributions ?? new List<ProbeAttribution>()).Where(a => a != null && a.Labels != null)
+                .SelectMany(a => a.Labels.Select(label => new { Label = label, a.Clsid }))
+                .ToLookup(a => a.Label, a => a.Clsid, StringComparer.CurrentCultureIgnoreCase);
+            var unmatchedTitles = items.Where(i => !i.IsModernCommand && !reserved.ContainsKey(i) && !SystemVerbs.Contains(i.Verb))
                 .ToLookup(i => Normalize(i.DisplayName));
-            foreach (ProbeItem item in probe.Result.Items)
+            foreach (ProbeItem item in items)
             {
                 MenuEntry entry;
-                if (!reserved.TryGetValue(item, out entry) && !SystemVerbs.Contains(item.Verb))
+                if (!reserved.TryGetValue(item, out entry) && !item.IsModernCommand && !SystemVerbs.Contains(item.Verb))
                 {
                     string title = Normalize(item.DisplayName);
                     if (title.Length != 0 && unmatchedTitles[title].Count() == 1)
-                        entry = Only(entries.Where(e => !reserved.ContainsValue(e) && Normalize(e.Title) == title));
+                    {
+                        string[] ids = attributed[item.DisplayName].Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                        if (ids.Length == 1)
+                            entry = entries.FirstOrDefault(e => e.IsCom && String.Equals(e.Com.Id, ids[0], StringComparison.OrdinalIgnoreCase));
+                        else if (ids.Length == 0)
+                            entry = Only(entries.Where(e => !reserved.ContainsValue(e) && Normalize(e.Title) == title));
+                    }
                 }
                 Add(entry, item);
             }

@@ -37,6 +37,16 @@ namespace RightLoom
                         return ActionRunner.Run(args);
                     case "--probe":
                         return MenuProbe.Run(args);
+                    case "--probe-handler":
+                        try
+                        {
+                            return HandlerAttribution.Worker(args);
+                        }
+                        catch (Exception)
+                        {
+                            // The coordinator simply omits this handler.
+                            return 1;
+                        }
                     case "--preview":
                         if (args.Length != 2 || String.IsNullOrWhiteSpace(args[1]))
                             return 2;

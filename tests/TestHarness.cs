@@ -50,6 +50,18 @@ namespace RightLoom.Tests
                     VisualChecks.Run(args[2]);
                 else if (args[1] == "probes")
                     ProbeChecks.Run();
+                else if (args[1] == "attribute-fixture")
+                    return ProbeChecks.AttributeFixture(args[2]);
+                else if (args[1] == "live-engine")
+                {
+                    string directory = Directory.CreateDirectory(Path.Combine(Sandbox, "live-engine")).FullName;
+                    using (var hive = new PrivateRegistry(directory))
+                    {
+                        var fixture = new MenuFixture(directory);
+                        LiveMenuChecks.Run(fixture);
+                        SafeJunkChecks.Run(fixture);
+                    }
+                }
                 else if (args[1] == "sleep")
                     System.Threading.Thread.Sleep(20000);
                 else if (args[1] == "menus")

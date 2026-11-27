@@ -19,6 +19,7 @@ namespace RightLoom
         internal const string Classes = "Classes";
         internal const string Theme = @"Microsoft\Windows\CurrentVersion\Themes\Personalize";
         internal const string Blocked = @"Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
+        internal const string FileExts = @"Microsoft\Windows\CurrentVersion\Explorer\FileExts\";
         internal string HkcuRootPrefix
         {
             get; private set;
@@ -56,10 +57,32 @@ namespace RightLoom
                 path.Contains(@"\\") || !(path.Equals(Classes, StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith(Classes + "\\", StringComparison.OrdinalIgnoreCase) ||
                 path.Equals(Blocked, StringComparison.OrdinalIgnoreCase) ||
+                (preference && !machine && IsUserChoice(path)) ||
                 (preference && path.Equals(Theme, StringComparison.OrdinalIgnoreCase)) ||
                 (ancestor && Blocked.StartsWith(path + "\\", StringComparison.OrdinalIgnoreCase))))
                 throw new ArgumentException("Invalid logical registry path.");
             return (machine ? HklmRootPrefix : HkcuRootPrefix) + "\\" + path;
+        }
+
+        private static bool IsUserChoice(string path)
+        {
+            const string suffix = @"\UserChoice";
+            return path.StartsWith(FileExts, StringComparison.OrdinalIgnoreCase) &&
+                path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
+                path.Length > FileExts.Length + suffix.Length &&
+                FileTypeScanner.ValidExtension(path.Substring(FileExts.Length, path.Length - FileExts.Length - suffix.Length));
+        }
+
+        internal RegistryKey OpenAssociation(string scope)
+        {
+            string path = Full(false, @"Classes\" + scope, false);
+            if (Environment.GetEnvironmentVariable("RIGHTLOOM_TEST_ID") == null)
+            {
+                using (var root = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Registry64))
+                    return root.OpenSubKey(scope);
+            }
+            using (var root = Root(false))
+                return root.OpenSubKey(path) ?? root.OpenSubKey(Full(true, @"Classes\" + scope, false));
         }
 
         public string[] SubKeys(bool machine, string path)

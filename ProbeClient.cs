@@ -52,18 +52,27 @@ namespace RightLoom
 
         internal ProbeOutcome Read(MenuScene scene)
         {
+            return Read(ProbeTarget.ForScene(scene));
+        }
+
+        internal Task<ProbeOutcome> ReadAsync(ProbeTarget target, bool attribute = true, int timeout = 6000)
+        {
+            return Task.Run(() => Read(target, attribute, timeout));
+        }
+
+        internal ProbeOutcome Read(ProbeTarget target, bool attribute = true, int timeout = 6000)
+        {
             string temp = Path.Combine(Path.GetTempPath(), "RightLoom-" + Guid.NewGuid().ToString("N"));
-            string target = Path.Combine(temp, scene == MenuScene.AllFiles ? "sample.txt" : "sample");
+            string sample = Path.Combine(temp, "sample" + target.Extension);
             string output = Path.Combine(temp, "menu.json");
             try
             {
                 Directory.CreateDirectory(temp);
-                if (scene == MenuScene.AllFiles)
-                    File.WriteAllBytes(target, new byte[0]);
-                else
-                    Directory.CreateDirectory(target);
-                string arguments = "--probe " + scene + " " + ActionRunner.Quote(target) + " --out " + ActionRunner.Quote(output);
-                return Run(new ProcessStartInfo(executable, arguments), output, 3000);
+                if (target.CustomPath == null)
+                    target.CreateSample(sample);
+                string arguments = "--probe " + target.Scene + " " + ActionRunner.Quote(target.CustomPath ?? sample) +
+                    " --out " + ActionRunner.Quote(output) + (attribute ? "" : " --no-attribute");
+                return Run(new ProcessStartInfo(executable, arguments), output, timeout, true);
             }
             catch (Exception error)
             {
@@ -71,7 +80,7 @@ namespace RightLoom
             }
             finally
             {
-                Cleanup(temp, target, output);
+                Cleanup(temp, sample, output);
             }
         }
 
@@ -103,7 +112,7 @@ namespace RightLoom
             }
         }
 
-        internal static ProbeOutcome Run(ProcessStartInfo start, string output, int timeout)
+        internal static ProbeOutcome Run(ProcessStartInfo start, string output, int timeout, bool privateCheckpoint = false)
         {
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
@@ -111,7 +120,8 @@ namespace RightLoom
             {
                 using (Process child = Process.Start(start))
                 {
-                    if (!child.WaitForExit(timeout))
+                    bool expired = !child.WaitForExit(timeout);
+                    if (expired)
                     {
                         try
                         {
@@ -122,15 +132,17 @@ namespace RightLoom
                             // The child exited between the deadline and Kill.
                         }
                         child.WaitForExit(300);
-                        return ProbeOutcome.Fallback("探测超时");
+                        if (!privateCheckpoint || !File.Exists(output))
+                            return ProbeOutcome.Fallback("探测超时");
                     }
                     if (!File.Exists(output) || new FileInfo(output).Length > 4 * 1024 * 1024)
                         return ProbeOutcome.Fallback("探针未返回菜单");
                     ProbeResult result = AtomicJson.Read<ProbeResult>(output);
-                    if (result == null || child.ExitCode != 0 || result.Error != null || result.Items == null ||
+                    if (result == null || (!expired && child.ExitCode != 0) || result.Error != null || result.Items == null ||
                         result.Items.Count == 0 || result.Items.Any(i => i == null || i.RawText == null))
                         return ProbeOutcome.Fallback(result == null || result.Error == null ? "此场景未返回菜单" : result.Error);
-                    return new ProbeOutcome(result, "已融合真实菜单 · " + result.Items.Count + " 项");
+                    return new ProbeOutcome(result, "已融合真实菜单 · " + result.Items.Count + " 项" +
+                        (expired ? " · 部分扩展归因超时" : ""));
                 }
             }
             catch (Exception error)

@@ -17,12 +17,18 @@ namespace RightLoom
         public string Mnemonic { get; set; }
         public string Verb { get; set; }
         public bool IsSubMenu { get; set; }
+        public bool IsSeparator { get; set; }
+        public bool IsModernCommand { get; set; }
+        public string OwnerClsid { get; set; }
         public int Position { get; set; }
 
         internal static ProbeItem Create(string text, string verb, bool submenu, int position)
         {
             string title = text.Split('\t')[0];
+            Guid id;
+            bool modern = Guid.TryParseExact(verb, "B", out id);
             return new ProbeItem { RawText = text, DisplayName = MnemonicParser.Display(title),
+                IsModernCommand = modern, OwnerClsid = modern ? id.ToString("B").ToUpperInvariant() : null,
                 Mnemonic = MnemonicParser.Extract(title).ToString(), Verb = verb, IsSubMenu = submenu, Position = position };
         }
     }
@@ -31,10 +37,12 @@ namespace RightLoom
     {
         public List<ProbeItem> Items { get; set; }
         public string Error { get; set; }
+        public List<ProbeAttribution> Attributions { get; set; }
 
         public ProbeResult()
         {
             Items = new List<ProbeItem>();
+            Attributions = new List<ProbeAttribution>();
         }
     }
 
@@ -42,24 +50,64 @@ namespace RightLoom
     {
         internal static int Run(string[] args)
         {
-            if (args.Length != 3 && !(args.Length == 5 && args[3] == "--out"))
+            if (args.Length < 2)
                 return 2;
+            bool shortForm = args.Length == 2 || args[2].StartsWith("--", StringComparison.Ordinal);
+            string output = null;
+            bool attribute = true;
+            for (int i = shortForm ? 2 : 3; i < args.Length; ++i)
+            {
+                if (args[i] == "--out" && i + 1 < args.Length)
+                    output = Path.GetFullPath(args[++i]);
+                else if (args[i] == "--no-attribute")
+                    attribute = false;
+                else if (args[i] == "--attribute")
+                {
+                    attribute = true;
+                    if (i + 1 < args.Length && Boolean.TryParse(args[i + 1], out attribute))
+                        ++i;
+                    else
+                        attribute = true;
+                }
+                else
+                    return 2;
+            }
             ProbeResult result;
             ShellMenuNative.SetErrorMode(0x0001 | 0x0002);
             try
             {
-                using (PrivateUserHive isolation = PrivateUserHive.ForTestSession())
+                if (shortForm)
                 {
-                    MenuScene scene = SceneMap.Parse(args[1]);
-                    result = Capture(scene, args[2]);
+                    ProbeTarget target = File.Exists(args[1]) || Directory.Exists(args[1]) ?
+                        ProbeTarget.FromPath(args[1]) : ProbeTarget.Preset(args[1]);
+                    ProbeOutcome outcome = new ProbeClient(typeof(App).Assembly.Location).Read(target, attribute);
+                    result = outcome.Result ?? new ProbeResult { Error = outcome.Message };
+                }
+                else
+                {
+                    using (PrivateUserHive isolation = PrivateUserHive.ForTestSession())
+                    {
+                        MenuScene scene = ProbeTarget.Preset(args[1]).Scene;
+                        result = Capture(scene, args[2]);
+                        if (attribute && (scene == MenuScene.AllFiles || scene == MenuScene.Folders))
+                        {
+                            if (output != null)
+                                AtomicJson.Save(output, result);
+                            HandlerAttribution.Collect(ProbeTarget.FromPath(args[2]), result, delegate
+                            {
+                                if (output != null)
+                                    AtomicJson.Save(output, result);
+                            });
+                        }
+                    }
                 }
             }
             catch (Exception error)
             {
                 result = new ProbeResult { Error = error.Message };
             }
-            if (args.Length == 5)
-                AtomicJson.Save(Path.GetFullPath(args[4]), result);
+            if (output != null)
+                AtomicJson.Save(output, result);
             else
             {
                 using (StreamWriter writer = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
@@ -96,7 +144,7 @@ namespace RightLoom
                 {
                     IntPtr child;
                     Marshal.ThrowExceptionForHR(ShellMenuNative.SHBindToParent(pidl, ref folderId, out folder, out child));
-                    Marshal.ThrowExceptionForHR(folder.GetUIObjectOf(IntPtr.Zero, 1, ref child, ref menuId, IntPtr.Zero, out context));
+                    context = (IContextMenu)ShellMenuNative.UiObject(folder, child, menuId);
                 }
                 return Read(context);
             }
@@ -147,13 +195,18 @@ namespace RightLoom
 
         private static ProbeResult Read(IContextMenu context)
         {
+            return Read(menu => context.QueryContextMenu(menu, 0, 1, 0x7fff, 0), context);
+        }
+
+        internal static ProbeResult Read(Func<IntPtr, int> populate, IContextMenu verbs = null)
+        {
             ProbeResult result = new ProbeResult();
             IntPtr menu = ShellMenuNative.CreatePopupMenu();
             if (menu == IntPtr.Zero)
                 throw new Win32Exception();
             try
             {
-                Marshal.ThrowExceptionForHR(context.QueryContextMenu(menu, 0, 1, 0x7fff, 0));
+                Marshal.ThrowExceptionForHR(populate(menu));
                 int count = ShellMenuNative.GetMenuItemCount(menu);
                 if (count < 0)
                     throw new Win32Exception();
@@ -165,7 +218,12 @@ namespace RightLoom
                     if (!ShellMenuNative.GetMenuItemInfoW(menu, (uint)i, true, ref info))
                         throw new Win32Exception();
                     if ((info.type & 0x800) != 0)
+                    {
+                        ProbeItem separator = ProbeItem.Create("", "", false, i);
+                        separator.IsSeparator = true;
+                        result.Items.Add(separator);
                         continue;
+                    }
                     info.length = checked(info.length + 1);
                     info.text = Marshal.AllocCoTaskMem(checked((int)info.length * 2));
                     try
@@ -173,8 +231,8 @@ namespace RightLoom
                         if (!ShellMenuNative.GetMenuItemInfoW(menu, (uint)i, true, ref info))
                             throw new Win32Exception();
                         StringBuilder verb = new StringBuilder(512);
-                        bool known = info.id >= 1 && info.id <= 0x7fff &&
-                            context.GetCommandString(new UIntPtr(info.id - 1), 4, IntPtr.Zero, verb, 512) == 0;
+                        bool known = verbs != null && info.id >= 1 && info.id <= 0x7fff &&
+                            verbs.GetCommandString(new UIntPtr(info.id - 1), 4, IntPtr.Zero, verb, 512) == 0;
                         result.Items.Add(ProbeItem.Create(Marshal.PtrToStringUni(info.text, (int)info.length),
                             known ? verb.ToString() : "", info.submenu != IntPtr.Zero, i));
                     }

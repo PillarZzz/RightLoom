@@ -1,0 +1,206 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace RightLoom
+{
+    internal sealed class LiveMenuBuilder
+    {
+        private readonly IRegistryGateway gateway;
+        private readonly Dictionary<string, Dictionary<string, LiveMenuItem>> observed =
+            new Dictionary<string, Dictionary<string, LiveMenuItem>>(StringComparer.OrdinalIgnoreCase);
+
+        internal LiveMenuBuilder(IRegistryGateway gateway)
+        {
+            this.gateway = gateway;
+        }
+
+        internal Task<LiveMenuDocument> ReadAsync(ProbeClient client, ProbeTarget target)
+        {
+            return Task.Run(delegate
+            {
+                var outcome = client.Read(target);
+                if (!outcome.Live)
+                    throw new IOException(outcome.Message);
+                return Build(target, outcome.Result);
+            });
+        }
+
+        internal LiveMenuDocument Build(ProbeTarget target, ProbeResult probe)
+        {
+            MenuIndex index = new FileTypeScanner(gateway).ForTarget(target);
+            var resolver = new ClsidResolver(new MergedRegistry(gateway), new VendorIdentifier());
+            var doc = new LiveMenuDocument();
+            var active = index.Entries.Where(e => e.Active).ToList();
+            var labels = (probe.Attributions ?? new List<ProbeAttribution>()).Where(a => a != null && a.Labels != null)
+                .SelectMany(a => a.Labels.Select(label => new { Label = label, Id = NormalizeId(a.Clsid) }))
+                .Where(a => a.Id != null).ToLookup(a => a.Label, a => a.Id, StringComparer.CurrentCultureIgnoreCase);
+            var verbMatches = new Dictionary<ProbeItem, MenuEntry>();
+            foreach (ProbeItem item in probe.Items.Where(i => !i.IsSeparator && !String.IsNullOrEmpty(i.Verb) &&
+                !HotkeyMatrixBuilder.IsSystemVerb(i.Verb) && NormalizeId(i.Verb) == null))
+            {
+                MenuEntry match = Unique(active.Where(e => !e.IsCom && Equal(Path.GetFileName(e.Path), item.Verb)));
+                if (match != null)
+                    verbMatches[item] = match;
+            }
+            var titleCounts = probe.Items.ToLookup(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase);
+            var unclaimed = probe.Items.Where(i => !i.IsSeparator && !verbMatches.ContainsKey(i) &&
+                !HotkeyMatrixBuilder.IsSystemVerb(i.Verb) && NormalizeId(i.Verb) == null && i.OwnerClsid == null)
+                .ToLookup(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase);
+            foreach (ProbeItem item in probe.Items)
+            {
+                string modern = NormalizeId(item.OwnerClsid) ?? NormalizeId(item.Verb);
+                string[] owners = labels[item.DisplayName].Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                MenuEntry entry = null;
+                string classic = null;
+                if (!item.IsSeparator && modern == null && !HotkeyMatrixBuilder.IsSystemVerb(item.Verb) &&
+                    !verbMatches.TryGetValue(item, out entry))
+                {
+                    if (owners.Length == 1 && unclaimed[item.DisplayName].Count() == 1)
+                    {
+                        classic = owners[0];
+                        entry = active.FirstOrDefault(e => e.IsCom && Equal(e.Com.Id, classic));
+                    }
+                    else if (owners.Length == 0 && titleCounts[item.DisplayName].Count() == 1 &&
+                        !String.IsNullOrWhiteSpace(item.DisplayName))
+                        entry = Unique(active.Where(e => !verbMatches.ContainsValue(e) && Equal(e.Title, item.DisplayName)));
+                }
+                if (modern != null)
+                    entry = Unique(active.Where(e => Equal(NormalizeId(e.ExplorerCommandHandler), modern)));
+                var row = MakeRow(item, entry, modern, classic, resolver);
+                doc.AddVisible(row);
+            }
+            foreach (var group in doc.VisibleItems.Where(r => r.TargetClsid != null).GroupBy(r => r.TargetClsid))
+            {
+                var reported = (probe.Attributions ?? new List<ProbeAttribution>()).Where(a =>
+                    a != null && a.Labels != null && Equal(NormalizeId(a.Clsid), group.Key)).SelectMany(a => a.Labels);
+                string[] siblings = group.Select(r => r.DisplayName).Concat(reported).Distinct().ToArray();
+                foreach (LiveMenuItem row in group)
+                    row.SiblingLabels = siblings;
+            }
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (MenuEntry entry in index.Entries)
+            {
+                string modern = NormalizeId(entry.ExplorerCommandHandler);
+                if (!(entry.Hidden || entry.Shift || entry.Blocked || (modern != null && Blocked(modern))))
+                    continue;
+                var row = MakeRow(ProbeItem.Create(entry.Caption ?? "", "", false, 0), entry, modern, null, resolver);
+                if (row.TargetClsid == null || seen.Add(row.TargetClsid))
+                    doc.SuppressedItems.Add(row);
+            }
+            IncludeBlocked(target, doc, seen, resolver);
+            return doc;
+        }
+
+        private void IncludeBlocked(ProbeTarget target, LiveMenuDocument doc, HashSet<string> seen, ClsidResolver resolver)
+        {
+            string scope = target.Scene + "|" + target.Extension;
+            lock (observed)
+            {
+                Dictionary<string, LiveMenuItem> prior;
+                if (!observed.TryGetValue(scope, out prior))
+                    observed[scope] = prior = new Dictionary<string, LiveMenuItem>();
+                foreach (LiveMenuItem row in doc.VisibleItems.Where(r => r.TargetClsid != null))
+                    prior[row.TargetClsid] = row;
+                foreach (string id in new[] { false, true }.SelectMany(m => gateway.ValueNames(m, WindowsRegistryGateway.Blocked))
+                    .Select(NormalizeId).Where(s => s != null).Distinct())
+                {
+                    LiveMenuItem row;
+                    if (!prior.TryGetValue(id, out row))
+                    {
+                        ComRegistration com = resolver.Resolve(id);
+                        if (!PackageMenuScopes.Applies(gateway, target, com))
+                            continue;
+                        var data = new MergedRegistry(gateway).Text(WindowsRegistryGateway.Blocked, id);
+                        string label = data != null && data.StartsWith("RightLoom: ", StringComparison.Ordinal) ?
+                            data.Substring(11) : com.FriendlyName ?? com.PackageName;
+                        row = MakeRow(ProbeItem.Create(label ?? id, id, false, 0), null, id, null, resolver);
+                    }
+                    LiveMenuItem registered = doc.SuppressedItems.Find(r => r.TargetClsid == id);
+                    if (registered != null)
+                    {
+                        registered.DisplayName = row.DisplayName;
+                        registered.SiblingLabels = row.SiblingLabels;
+                        continue;
+                    }
+                    if (seen.Add(id))
+                    {
+                        var hidden = row.Copy();
+                        hidden.CanToggle = gateway.Read(true, WindowsRegistryGateway.Blocked, id) == null;
+                        doc.SuppressedItems.Add(hidden);
+                    }
+                }
+            }
+        }
+
+        private LiveMenuItem MakeRow(ProbeItem item, MenuEntry entry, string modern, string classic, ClsidResolver resolver)
+        {
+            string id = modern ?? classic ?? (entry != null && entry.IsCom ? entry.Com.Id : null);
+            string key = item.Mnemonic ?? "";
+            var row = new LiveMenuItem { DisplayName = item.DisplayName, IsSeparator = item.IsSeparator,
+                Mnemonic = key.Length == 1 && key[0] >= 'A' && key[0] <= 'Z' ? key : "",
+                IsSubMenu = item.IsSubMenu, RegistryEntry = entry, TargetClsid = id };
+            if (id != null)
+            {
+                ComRegistration com = resolver.Resolve(id);
+                row.Kind = modern == null ? LiveMenuKind.ClassicComHandler : LiveMenuKind.Win11ModernExtension;
+                row.CanToggle = gateway.Read(true, WindowsRegistryGateway.Blocked, id) == null;
+                row.VendorDisplay = com.VendorName + (modern == null ? " · COM 扩展" : " · Win11 现代扩展");
+                row.SiblingLabels = new[] { row.DisplayName };
+            }
+            else if (entry != null)
+            {
+                row.Kind = entry.BuiltInAction ? LiveMenuKind.RightLoomAction : LiveMenuKind.StaticCommand;
+                row.VendorDisplay = entry.BuiltInAction ? "右枢 · 内置动作" : Vendor(entry.Vendor) + " · 静态命令";
+                row.CanToggle = entry.CanToggle;
+                row.CanShift = !entry.Programmatic && !entry.MachineShift;
+                row.CanEditKey = !entry.Programmatic;
+            }
+            else
+            {
+                row.Kind = LiveMenuKind.SystemBuiltin;
+                row.VendorDisplay = item.IsSeparator ? "" : HotkeyMatrixBuilder.IsSystemVerb(item.Verb) ? "Windows 内置" : "来源未确认";
+            }
+            return row;
+        }
+
+        private bool Blocked(string id)
+        {
+            return gateway.Read(false, WindowsRegistryGateway.Blocked, id) != null ||
+                gateway.Read(true, WindowsRegistryGateway.Blocked, id) != null;
+        }
+
+        private static string Vendor(VendorInfo vendor)
+        {
+            if (vendor != null)
+            {
+                if (vendor.Microsoft)
+                    return "Microsoft";
+                if (!String.IsNullOrWhiteSpace(vendor.Company))
+                    return vendor.Company;
+                if (!String.IsNullOrWhiteSpace(vendor.Product))
+                    return vendor.Product;
+            }
+            return "来源未确认";
+        }
+
+        private static string NormalizeId(string value)
+        {
+            Guid id;
+            return Guid.TryParseExact(value, "B", out id) ? id.ToString("B").ToUpperInvariant() : null;
+        }
+
+        private static bool Equal(string a, string b)
+        {
+            return String.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static MenuEntry Unique(IEnumerable<MenuEntry> entries)
+        {
+            MenuEntry[] candidates = entries.Take(2).ToArray();
+            return candidates.Length == 1 ? candidates[0] : null;
+        }
+    }
+}

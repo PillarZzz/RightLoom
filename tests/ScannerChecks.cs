@@ -18,15 +18,15 @@ namespace RightLoom.Tests
         internal readonly TransactionStore Machine;
         internal readonly RegistryScanner Scanner;
 
-        internal MenuFixture()
+        internal MenuFixture(string journalDirectory = null)
         {
             Gateway = WindowsRegistryGateway.ForSession();
             string prefix = @"Software\RightLoom.Test." + TestHarness.Token;
             if (Gateway.HkcuRootPrefix != prefix + @"\User" || Gateway.HklmRootPrefix != prefix + @"\Machine")
                 throw new InvalidOperationException("Invalid fixture registry prefix.");
             var machine = new WindowsRegistryGateway(Gateway.HklmRootPrefix, Gateway.HklmRootPrefix, RegistryHive.CurrentUser);
-            User = new TransactionStore(Gateway, Path.Combine(TestHarness.Sandbox, "seed-user"));
-            Machine = new TransactionStore(machine, Path.Combine(TestHarness.Sandbox, "seed-machine"));
+            User = new TransactionStore(Gateway, Path.Combine(journalDirectory ?? TestHarness.Sandbox, "seed-user"));
+            Machine = new TransactionStore(machine, Path.Combine(journalDirectory ?? TestHarness.Sandbox, "seed-machine"));
             Scanner = new RegistryScanner(Gateway);
             string dll = Path.Combine(TestHarness.Sandbox, "Fixture Vendor.dll");
             Machine.Apply("machine fixtures", new[]

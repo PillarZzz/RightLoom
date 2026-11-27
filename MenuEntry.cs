@@ -17,6 +17,7 @@ namespace RightLoom
         internal string Caption;
         internal string Command;
         internal string DelegateExecute;
+        internal string ExplorerCommandHandler;
         internal string Position;
         internal string Icon;
         internal string SubCommands;
@@ -53,7 +54,7 @@ namespace RightLoom
         {
             get
             {
-                return IsCom && (Vendor.Missing || Vendor.InvalidLibrary);
+                return IsCom && !Com.Packaged && (Vendor.Missing || Vendor.InvalidLibrary);
             }
         }
         public bool Active

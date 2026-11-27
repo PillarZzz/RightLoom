@@ -37,6 +37,7 @@ namespace RightLoom
     {
         private readonly IRegistryGateway gateway;
         private readonly string executable;
+        private readonly bool fixedLocalOnly;
         private readonly MergedRegistry registry;
         private static readonly Dictionary<string, MenuScene> Scopes = new Dictionary<string, MenuScene>
         {
@@ -54,9 +55,10 @@ namespace RightLoom
             return scope != null && Scopes.Keys.Contains(scope, StringComparer.OrdinalIgnoreCase);
         }
 
-        internal RegistryScanner(IRegistryGateway gateway, string executable = null)
+        internal RegistryScanner(IRegistryGateway gateway, string executable = null, bool fixedLocalOnly = false)
         {
             this.gateway = gateway;
+            this.fixedLocalOnly = fixedLocalOnly;
             this.executable = executable ?? typeof(App).Assembly.Location;
             registry = new MergedRegistry(gateway);
         }
@@ -68,11 +70,21 @@ namespace RightLoom
 
         internal MenuIndex Scan()
         {
+            return ScanScopes(Scopes);
+        }
+
+        internal MenuIndex ScanScene(MenuScene scene, bool handlersOnly = false)
+        {
+            return ScanScopes(Scopes.Where(s => (s.Value & scene) != 0), handlersOnly);
+        }
+
+        internal MenuIndex ScanScopes(IEnumerable<KeyValuePair<string, MenuScene>> scopes, bool handlersOnly = false)
+        {
             MenuIndex index = new MenuIndex();
-            VendorIdentifier vendors = new VendorIdentifier();
+            VendorIdentifier vendors = new VendorIdentifier(fixedLocalOnly);
             ClsidResolver resolver = new ClsidResolver(registry, vendors);
-            foreach (var scope in Scopes)
-                foreach (bool com in new[] { false, true })
+            foreach (var scope in scopes)
+                foreach (bool com in handlersOnly ? new[] { true } : new[] { false, true })
                 {
                     string parent = @"Classes\" + scope.Key + (com ? @"\shellex\ContextMenuHandlers" : @"\shell");
                     HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -84,7 +96,7 @@ namespace RightLoom
                     foreach (string name in names)
                     {
                         string path = parent + "\\" + name;
-                        ReadEntry(index, path, scope.Key, com, vendors, resolver);
+                        ReadEntry(index, path, scope.Key, scope.Value, com, vendors, resolver);
                     }
                 }
             index.Entries.Sort(delegate (MenuEntry a, MenuEntry b)
@@ -98,18 +110,18 @@ namespace RightLoom
         internal MenuIndex ScanSelected(IEnumerable<MenuEntry> entries)
         {
             var index = new MenuIndex();
-            var vendors = new VendorIdentifier();
+            var vendors = new VendorIdentifier(fixedLocalOnly);
             var resolver = new ClsidResolver(registry, vendors);
             foreach (MenuEntry entry in entries.Distinct())
-                ReadEntry(index, entry.Path, entry.Scope, entry.IsCom, vendors, resolver);
+                ReadEntry(index, entry.Path, entry.Scope, entry.Scenes, entry.IsCom, vendors, resolver);
             return index;
         }
 
-        private void ReadEntry(MenuIndex index, string path, string scope, bool com, VendorIdentifier vendors, ClsidResolver resolver)
+        private void ReadEntry(MenuIndex index, string path, string scope, MenuScene scenes, bool com, VendorIdentifier vendors, ClsidResolver resolver)
         {
             ReadBranch(index, path, delegate
             {
-                var entry = new MenuEntry { Path = path, Scope = scope, Scenes = Scopes[scope],
+                var entry = new MenuEntry { Path = path, Scope = scope, Scenes = scenes,
                     UserKey = gateway.KeyExists(false, path), MachineKey = gateway.KeyExists(true, path) };
                 if (!entry.UserKey && !entry.MachineKey)
                     return;
@@ -156,7 +168,7 @@ namespace RightLoom
             return changed;
         }
 
-        private static void ReadBranch(MenuIndex index, string path, Action action)
+        internal static void ReadBranch(MenuIndex index, string path, Action action)
         {
             try
             {
@@ -191,6 +203,7 @@ namespace RightLoom
             entry.Command = registry.Text(command, "");
             entry.MachineCommand = entry.Command != null && gateway.Read(false, command, "") == null;
             entry.DelegateExecute = registry.Text(command, "DelegateExecute") ?? registry.Text(path, "DelegateExecute");
+            entry.ExplorerCommandHandler = registry.Text(path, "ExplorerCommandHandler");
             if (!String.IsNullOrWhiteSpace(entry.DelegateExecute))
                 entry.Vendor = resolver.Resolve(entry.DelegateExecute).Server;
             else if (!String.IsNullOrWhiteSpace(entry.Command))
@@ -209,7 +222,7 @@ namespace RightLoom
             string id = registry.Text(entry.Path, "");
             Guid parsed;
             entry.Com = resolver.Resolve(Guid.TryParse(id, out parsed) ? id : name);
-            entry.Vendor = entry.Com.Server;
+            entry.Vendor = entry.Com.Implementation ?? entry.Com.Server;
             entry.Caption = String.IsNullOrWhiteSpace(entry.Com.FriendlyName) ? name : entry.Com.FriendlyName;
             if (entry.Com.Id != null)
             {

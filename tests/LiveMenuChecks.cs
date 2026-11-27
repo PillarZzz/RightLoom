@@ -1,0 +1,113 @@
+using System;
+using System.IO;
+using System.Linq;
+using Microsoft.Win32;
+
+namespace RightLoom.Tests
+{
+    internal static class LiveMenuChecks
+    {
+        private const string Modern = "{1C67F369-A0EC-42F7-920E-AE5BDAE90BA8}";
+        private const string Classic = "{DCA81F5F-E655-4D5F-AAA9-C45628B1FF73}";
+
+        internal static void Run(MenuFixture f)
+        {
+            var png = ProbeTarget.Preset("png");
+            var zip = ProbeTarget.Preset("zip");
+            const string package = "Microsoft.MenuFixture_1.0.0.0_x64__fixture";
+            string directory = Directory.CreateDirectory(Path.Combine(TestHarness.Sandbox, "package")).FullName;
+            File.WriteAllText(Path.Combine(directory, "AppxManifest.xml"),
+                "<Package><Extension Category='windows.fileExplorerContextMenus'><ItemType Type='.png'><Verb Clsid='" +
+                Modern + "'/></ItemType></Extension></Package>");
+            f.Machine.Apply("association fixtures", new[] {
+                MenuFixture.Set(@"Classes\.png", "", "Machine.Picture"),
+                MenuFixture.Set(@"Classes\Machine.Picture\shell\MachineOnly", "", "Machine association"),
+                MenuFixture.Set(@"Classes\.png", "PerceivedType", "image"),
+                MenuFixture.Set(@"Classes\.png\shell\Direct", "", "PNG 专属"),
+                MenuFixture.Set(@"Classes\SystemFileAssociations\.png\shell\Rotate", "", "旋转"),
+                MenuFixture.Set(@"Classes\SystemFileAssociations\image\shell\Background", "", "设为背景"),
+                MenuFixture.Set(@"Classes\SystemFileAssociations\image\shellex\ContextMenuHandlers\ImageTool", "", Classic),
+                MenuFixture.Set(@"Classes\CLSID\" + Classic + @"\InprocServer32", "", Path.Combine(TestHarness.Sandbox, "Fixture Vendor.dll")),
+                MenuFixture.Set(@"Classes\PackagedCom\ClassIndex\" + Modern + "\\" + package, "ActivatableClassId", "Demo"),
+                MenuFixture.Set(@"Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\" +
+                    package, "PackageRootFolder", directory),
+                MenuFixture.Set(@"Classes\.zip", "", "Fixture.Archive"),
+                MenuFixture.Set(@"Classes\Fixture.Archive\shell\Extract", "", "全部解压缩"),
+                MenuFixture.Set(@"Classes\Fixture.Archive\shell\Auto", "", "自动解压")
+            });
+            f.User.Apply("user overrides", new[] {
+                MenuFixture.Set(@"Classes\.png", "", "Fixture.Picture"),
+                MenuFixture.Set(@"Classes\Fixture.Picture\shell\Shift", "Extended", ""),
+                MenuFixture.Set(@"Classes\Choice.Picture\shell\Chosen", "", "用户首选")
+            });
+            string choice = WindowsRegistryGateway.FileExts + @".png\UserChoice";
+            using (var root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
+            using (var key = root.CreateSubKey(f.Gateway.HkcuRootPrefix + "\\" + choice))
+                key.SetValue("ProgId", "Choice.Picture");
+            var types = new FileTypeScanner(f.Gateway);
+            var entries = types.Scan(".png").Entries;
+            TestHarness.Require(entries.Count == 6 && entries.Any(e => e.Scope == "Choice.Picture") &&
+                entries.Any(e => e.Scope == "Fixture.Picture") && !entries.Any(e => e.Scope == "Machine.Picture") &&
+                entries.Any(e => e.IsCom && e.Com.Id == Classic), "merged extension, ProgID, UserChoice and both association scopes");
+            try
+            {
+                f.Gateway.Write(choice, "ProgId", null);
+                throw new Exception("UserChoice accepted a write");
+            }
+            catch (ArgumentException) { TestHarness.Require(types.ClassFor(png) == "Choice.Picture", "UserChoice stays read-only"); }
+
+            var probe = new ProbeResult();
+            probe.Items.Add(ProbeItem.Create("剪切(&T)", "cut", false, 0));
+            probe.Items.Add(new ProbeItem { IsSeparator = true, RawText = "", DisplayName = "", Position = 1 });
+            probe.Items.Add(ProbeItem.Create("向右旋转(&T)", "Rotate", false, 2));
+            probe.Items.Add(ProbeItem.Create("上传至ima知识库(&U)", "", false, 3));
+            probe.Items.Add(ProbeItem.Create("使用ima解读", "", true, 4));
+            probe.Items.Add(ProbeItem.Create("询问助手", Modern.ToLowerInvariant(), false, 5));
+            probe.Attributions.Add(new ProbeAttribution { Clsid = Classic, Labels = new[] { "上传至ima知识库", "使用ima解读" } });
+            var builder = new LiveMenuBuilder(f.Gateway);
+            var doc = builder.Build(png, probe);
+            var rows = doc.VisibleItems;
+            TestHarness.Require(rows.Count == 6 && rows[1].IsSeparator && !rows[1].CanToggle &&
+                !rows[0].CanShift && !rows[0].CanEditKey && rows[0].VendorDisplay == "Windows 内置", "ordered separators and read-only shell commands");
+            TestHarness.Require(rows[2].CanShift && rows[2].CanEditKey && rows[2].RegistryEntry.Scope == @"SystemFileAssociations\.png" &&
+                doc.HotkeySlots.Length == 26 && doc.HotkeySlots[19].State == HotkeyState.Conflict &&
+                doc.HotkeySlots[18].State == HotkeyState.Free, "PNG rotation and Cut occupy T only on this target");
+            TestHarness.Require(rows[3].RegistryEntry.IsCom && rows[3].TargetClsid == Classic && rows[4].IsSubMenu &&
+                rows[4].Kind == LiveMenuKind.ClassicComHandler && rows[4].SiblingLabels.SequenceEqual(probe.Attributions[0].Labels) &&
+                rows[3].VendorDisplay == "Loom Fixture Software · COM 扩展", "two localized labels share one DLL owner");
+            TestHarness.Require(probe.Items[5].IsModernCommand && probe.Items[5].OwnerClsid == Modern &&
+                rows[5].Kind == LiveMenuKind.Win11ModernExtension && rows[5].CanToggle && !rows[5].CanEditKey &&
+                rows[5].VendorDisplay == "Microsoft · Win11 现代扩展", "braced verb resolves packaged command and publisher");
+            TestHarness.Require(doc.SuppressedItems.Any(r => r.RegistryEntry != null && r.RegistryEntry.Shift), "Shift registration remains recoverable");
+
+            var archive = new ProbeResult();
+            archive.Items.Add(ProbeItem.Create("剪切(&T)", "cut", false, 0));
+            archive.Items.Add(ProbeItem.Create("全部解压缩(&T)", "Extract", false, 1));
+            archive.Items.Add(ProbeItem.Create("发送(&S)", "sendto", true, 2));
+            archive.Items.Add(ProbeItem.Create("自动解压(&S)", "Auto", false, 3));
+            var zipped = builder.Build(zip, archive);
+            TestHarness.Require(zipped.HotkeySlots[18].State == HotkeyState.Conflict && zipped.HotkeySlots[19].State == HotkeyState.Conflict &&
+                zipped.VisibleItems[3].RegistryEntry.Scope == "Fixture.Archive", "ZIP has its own S and T conflicts");
+
+            var overrides = new OverrideEngine(f.Gateway, f.User, delegate { });
+            string before = f.Snapshot();
+            string tx = overrides.SetClsidBlocked(Modern.ToLowerInvariant(), "询问助手", true);
+            var cold = new LiveMenuBuilder(f.Gateway);
+            var hidden = cold.Build(png, new ProbeResult()).SuppressedItems.Single(r => r.TargetClsid == Modern);
+            TestHarness.Require(hidden.CanToggle && hidden.DisplayName == "询问助手" &&
+                !cold.Build(zip, archive).SuppressedItems.Any(r => r.TargetClsid == Modern), "cold-start recovery uses package target, not global blocked list");
+            string restored = overrides.SetClsidBlocked(Modern, "询问助手", false);
+            TestHarness.Require(f.Gateway.Read(false, WindowsRegistryGateway.Blocked, Modern) == null &&
+                f.User.Undo(restored) && f.User.Undo(tx) && f.Snapshot() == before, "direct CLSID restore and undo preserve both hives");
+
+            string custom = Path.Combine(TestHarness.Sandbox, "实际 文件.other");
+            File.WriteAllText(custom, "preserve this content");
+            var target = ProbeTarget.FromPath(custom);
+            TestHarness.Require(target.Extension == ".other" && target.CustomPath == custom &&
+                new ProbeClient(TestHarness.Shipped).Read(target, false).Live && File.ReadAllText(custom) == "preserve this content",
+                "custom file is probed in place and survives cleanup");
+            TestHarness.Require(new[] { "txt", "png", "zip", "pdf", "folder", "dir-bg", "desktop-bg", "drive" }.Select(ProbeTarget.Preset)
+                .Count() == 8, "all preset names are accepted");
+        }
+    }
+}

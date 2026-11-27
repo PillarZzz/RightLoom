@@ -16,6 +16,7 @@ namespace RightLoom
         internal string Description = "";
         internal bool Missing;
         internal bool InvalidLibrary;
+        internal bool InvalidPe;
         internal bool Unreadable;
 
         internal bool Microsoft
@@ -33,6 +34,12 @@ namespace RightLoom
     {
         private readonly Dictionary<string, VendorInfo> cache =
             new Dictionary<string, VendorInfo>(StringComparer.OrdinalIgnoreCase);
+        private readonly bool fixedLocalOnly;
+
+        internal VendorIdentifier(bool fixedLocalOnly = false)
+        {
+            this.fixedLocalOnly = fixedLocalOnly;
+        }
 
         internal static string BinaryPath(string raw)
         {
@@ -65,10 +72,19 @@ namespace RightLoom
                     result.Missing = true;
                     return result;
                 }
+                if (fixedLocalOnly && !SafeJunkCleaner.FixedLocal(result.Path))
+                {
+                    result.Unreadable = true;
+                    return result;
+                }
                 using (FileStream file = new FileStream(result.Path, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete))
                 using (BinaryReader reader = new BinaryReader(file))
-                    result.InvalidLibrary = !IsLibrary(reader);
+                {
+                    bool library;
+                    result.InvalidPe = !IsPortableExecutable(reader, out library);
+                    result.InvalidLibrary = result.InvalidPe || !library;
+                }
                 FileVersionInfo version = FileVersionInfo.GetVersionInfo(result.Path);
                 result.Company = version.CompanyName ?? "";
                 result.Product = version.ProductName ?? "";
@@ -92,8 +108,9 @@ namespace RightLoom
             return result;
         }
 
-        private static bool IsLibrary(BinaryReader reader)
+        private static bool IsPortableExecutable(BinaryReader reader, out bool library)
         {
+            library = false;
             Stream stream = reader.BaseStream;
             if (stream.Length < 64 || reader.ReadUInt16() != 0x5a4d)
                 return false;
@@ -108,7 +125,8 @@ namespace RightLoom
             int sections = reader.ReadUInt16();
             stream.Position = header + 20L;
             int optionalSize = reader.ReadUInt16();
-            if (sections == 0 || (reader.ReadUInt16() & 0x2000) == 0 || optionalSize < 2)
+            library = (reader.ReadUInt16() & 0x2000) != 0;
+            if (sections == 0 || optionalSize < 2)
                 return false;
             long table = header + 24L + optionalSize;
             if (table + 40L * sections > stream.Length)

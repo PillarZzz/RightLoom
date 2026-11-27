@@ -252,6 +252,8 @@ def main():
                            timeout=60, check=True)
             menus = subprocess.run([str(harness), str(sandbox), "menus"], env=environment, cwd=sandbox,
                                    timeout=90)
+            subprocess.run([str(harness), str(sandbox), "live-engine"], env=environment, cwd=sandbox,
+                           timeout=90, check=True)
             if transactions.returncode or headless.returncode or menus.returncode:
                 raise SystemExit(f"Acceptance failed (transactions={transactions.returncode}, "
                                  f"headless={headless.returncode}, menus={menus.returncode}).")

@@ -87,10 +87,17 @@ namespace RightLoom
                 if (!(entry.Hidden || entry.Shift || entry.Blocked || (modern != null && Blocked(modern))))
                     continue;
                 var row = MakeRow(ProbeItem.Create(entry.Caption ?? "", "", false, 0), entry, modern, null, resolver);
+                if (entry.MachineHidden || entry.MachineShift || entry.Programmatic)
+                    row.CanToggle = false;
                 if (row.TargetClsid == null || seen.Add(row.TargetClsid))
                     doc.SuppressedItems.Add(row);
             }
             IncludeBlocked(target, doc, seen, resolver);
+            // Explorer can still enumerate a blocked extension until it restarts.
+            var blockedIds = new HashSet<string>(doc.SuppressedItems.Where(r => r.TargetClsid != null && Blocked(r.TargetClsid))
+                .Select(r => r.TargetClsid),StringComparer.OrdinalIgnoreCase);
+            if (doc.VisibleItems.RemoveAll(r => r.TargetClsid != null && blockedIds.Contains(r.TargetClsid)) > 0)
+                doc.UpdateSlots();
             return doc;
         }
 
@@ -145,6 +152,7 @@ namespace RightLoom
             if (id != null)
             {
                 ComRegistration com = resolver.Resolve(id);
+                row.ServerPath = (com.Implementation ?? com.Server).Path;
                 row.Kind = modern == null ? LiveMenuKind.ClassicComHandler : LiveMenuKind.Win11ModernExtension;
                 row.CanToggle = gateway.Read(true, WindowsRegistryGateway.Blocked, id) == null;
                 row.VendorDisplay = com.VendorName + (modern == null ? " · COM 扩展" : " · Win11 现代扩展");
@@ -161,7 +169,7 @@ namespace RightLoom
             else
             {
                 row.Kind = LiveMenuKind.SystemBuiltin;
-                row.VendorDisplay = item.IsSeparator ? "" : HotkeyMatrixBuilder.IsSystemVerb(item.Verb) ? "Windows 内置" : "来源未确认";
+                row.VendorDisplay = item.IsSeparator ? "" : (HotkeyMatrixBuilder.IsSystemVerb(item.Verb) || Equal(item.Verb,"open")) ? "Windows 内置" : "来源未确认";
             }
             return row;
         }

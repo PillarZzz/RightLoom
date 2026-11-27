@@ -8,11 +8,10 @@ namespace RightLoom
 {
     internal sealed class ShortcutWorkspace
     {
-        internal readonly HotkeyStudioView Studio;
+        private readonly Action<MenuScene,char> openKey;
         internal readonly ActionsView Actions;
         private readonly ActionRegistrar registrar;
         private readonly ActionCatalog catalog;
-        private readonly ConflictResolver resolver;
         private readonly Func<MenuScene, Task<ProbeOutcome>> probe;
         private readonly RegistryScanner scanner;
         private readonly Action<IEnumerable<MenuEntry>> changed;
@@ -21,15 +20,12 @@ namespace RightLoom
         private readonly Window owner;
         private readonly Look look;
         private MenuIndex index = new MenuIndex();
-        private HotkeyMatrixBuilder builder;
-        private string probeMessage;
-        private int version;
         private int actionVersion;
         private int page;
         private bool legacy;
 
         internal ShortcutWorkspace(Window owner, Look look, IRegistryGateway gateway, TransactionStore store,
-            OverrideEngine overrides, RegistryScanner scanner, Action notify, Action<int> navigate, Action<Action> execute,
+            Action<MenuScene,char> openKey, RegistryScanner scanner, Action notify, Action<int> navigate, Action<Action> execute,
             Action migrate, Action<IEnumerable<MenuEntry>> changed, Func<MenuScene, Task<ProbeOutcome>> probe)
         {
             this.owner = owner;
@@ -41,8 +37,7 @@ namespace RightLoom
             this.probe = probe;
             catalog = new ActionCatalog(AppPaths.Data);
             registrar = new ActionRegistrar(gateway, store, typeof(App).Assembly.Location, notify);
-            resolver = new ConflictResolver(overrides);
-            Studio = new HotkeyStudioView(Detect, (entry, action, key) => execute(() => Resolve(entry, action, key)), Bind);
+            this.openKey = openKey;
             Actions = new ActionsView(a => execute(() => Edit(a)), a => execute(() => Save(a)), a => execute(() => Remove(a)),
                 migrate, OpenStudio);
         }
@@ -66,12 +61,9 @@ namespace RightLoom
 
         internal void Activate(int target)
         {
-            ++version;
             ++actionVersion;
             page = target;
             if (page == 1)
-                Studio.Open(Studio.Scene, Studio.Selected);
-            if (page == 2)
                 Actions.Display(catalog.Load(), legacy);
             else
             {
@@ -82,60 +74,31 @@ namespace RightLoom
 
         private void OpenStudio(MenuScene scene, char key)
         {
-            Studio.Preselect(scene, key);
+            navigate(0);
+            openKey(scene,key);
+        }
+
+        internal void Bind(MenuScene scene, char key)
+        {
+            Actions.BeginBind(scene, key);
             navigate(1);
         }
 
-        private void Bind(MenuScene scene, char key)
+        internal void SetCaption(MenuEntry entry, string text, OverrideEngine engine)
         {
-            Actions.BeginBind(scene, key);
-            navigate(2);
-        }
-
-        private async void Detect(MenuScene scene)
-        {
-            int request = ++version;
-            ProbeOutcome fallback = ProbeOutcome.Fallback("正在探测");
-            Show(scene, fallback, "正在探测…");
-            try
+            var action = entry.BuiltInAction ? catalog.Load().FirstOrDefault(a => a.Enabled &&
+                entry.Path.EndsWith(@"\RightLoom." + a.Id,StringComparison.OrdinalIgnoreCase)) : null;
+            if (action == null)
             {
-                ProbeOutcome result = await probe(scene);
-                if (version == request)
-                    Show(scene, result, result.Message);
+                engine.SetStaticCaption(entry,text);
+                return;
             }
-            catch (Exception error)
-            {
-                if (version == request)
-                    Show(scene, fallback, "仅注册表分析 · " + error.Message);
-            }
-        }
-
-        private void Show(MenuScene scene, ProbeOutcome result, string message)
-        {
-            builder = new HotkeyMatrixBuilder(scene, result, index);
-            probeMessage = message;
-            Studio.Present(builder.Build(), probeMessage);
-        }
-
-        private void Resolve(HotkeyOwner entry, Resolution action, char key)
-        {
-            ++version;
-            if (action == Resolution.Rekey && entry.Source == HotkeySource.RightLoomAction)
-            {
-                ActionDefinition managed = catalog.Load().FirstOrDefault(a =>
-                    a.Enabled && entry.Entry.Path.EndsWith(@"\RightLoom." + a.Id, StringComparison.OrdinalIgnoreCase));
-                if (managed != null)
-                {
-                    managed.Key = key.ToString();
-                    registrar.Save(managed);
-                    changed(scanner.UpdateAction(index, managed.Id));
-                    Studio.Present(builder.Build(), probeMessage);
-                    return;
-                }
-            }
-            resolver.Apply(entry, action, key, index);
-            changed(index.Related(entry.Entry));
-            Studio.Present(builder.Build(), probeMessage);
+            action.Title = MnemonicParser.Display(text);
+            action.Key = MnemonicParser.Extract(text).ToString();
+            registrar.Save(action);
+            entry.Caption = text;
+            entry.Changed();
+            changed(scanner.UpdateAction(index,action.Id));
         }
 
         private void Edit(ActionDefinition action)
@@ -150,7 +113,7 @@ namespace RightLoom
             registrar.Save(action);
             Actions.EndBind();
             changed(scanner.UpdateAction(index, action.Id));
-            Actions.Display(catalog.Load(), legacy);
+            Actions.UpdateAction(action);
             CheckConflicts(action);
         }
 

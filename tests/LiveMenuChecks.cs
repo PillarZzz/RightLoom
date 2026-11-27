@@ -93,12 +93,28 @@ namespace RightLoom.Tests
             string before = f.Snapshot();
             string tx = overrides.SetClsidBlocked(Modern.ToLowerInvariant(), "询问助手", true);
             var cold = new LiveMenuBuilder(f.Gateway);
+            var stale = builder.Build(png,probe);
+            TestHarness.Require(!stale.VisibleItems.Any(r => r.TargetClsid == Modern) &&
+                stale.SuppressedItems.Count(r => r.TargetClsid == Modern) == 1,
+                "a stale Explorer menu cannot turn a blocked switch back on");
             var hidden = cold.Build(png, new ProbeResult()).SuppressedItems.Single(r => r.TargetClsid == Modern);
             TestHarness.Require(hidden.CanToggle && hidden.DisplayName == "询问助手" &&
                 !cold.Build(zip, archive).SuppressedItems.Any(r => r.TargetClsid == Modern), "cold-start recovery uses package target, not global blocked list");
             string restored = overrides.SetClsidBlocked(Modern, "询问助手", false);
             TestHarness.Require(f.Gateway.Read(false, WindowsRegistryGateway.Blocked, Modern) == null &&
                 f.User.Undo(restored) && f.User.Undo(tx) && f.Snapshot() == before, "direct CLSID restore and undo preserve both hives");
+
+            const string both = @"Classes\Fixture.Picture\shell\Shift";
+            string markers = f.User.Apply("dual-marker fixture", new[] { MenuFixture.Set(both,"LegacyDisable","original") });
+            var dormant = builder.Build(png,probe).SuppressedItems.Single(r => r.RegistryEntry != null && r.RegistryEntry.Path == both);
+            string snapshot = f.Snapshot();
+            int transactions = f.User.History().Count;
+            overrides.RestoreMenuItem(dormant);
+            var last = f.User.History().Last();
+            TestHarness.Require(transactions + 1 == f.User.History().Count && last.RegistryOps.Count == 2 &&
+                !dormant.RegistryEntry.Hidden && !dormant.RegistryEntry.Shift && f.User.Undo(last.TransactionId) &&
+                f.Snapshot() == snapshot,"one restore switch clears both user suppression markers in one reversible transaction");
+            f.User.Undo(markers);
 
             string custom = Path.Combine(TestHarness.Sandbox, "实际 文件.other");
             File.WriteAllText(custom, "preserve this content");

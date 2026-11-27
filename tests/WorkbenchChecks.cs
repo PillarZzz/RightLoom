@@ -4,6 +4,7 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -28,11 +29,19 @@ namespace RightLoom.Tests
             Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             using (Look look = new Look(app, "light"))
             {
-                MainWindow window = new MainWindow(look, new Settings(), delegate
-                {
-                }, scene => System.Threading.Tasks.Task.FromResult(HotkeyChecks.Preview()));
+                var builder = new LiveMenuBuilder(fixture.Gateway);
+                int probes = 0;
+                MainWindow window = new MainWindow(look,new Settings(),delegate { },scene => Task.FromResult(HotkeyChecks.Preview()),
+                    fixture.Gateway,target =>
+                    {
+                        probes++;
+                        return Task.FromResult(builder.Build(target,StudioChecks.Menu(target)));
+                    });
                 FrameworkElement root = (FrameworkElement)window.Content;
                 window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                Layout(root);
+                StudioChecks.Canvas(window,root,fixture,() => probes);
+                window.Workbench.Mode(2);
                 Layout(root);
                 CleanerView cleaner = Elements<CleanerView>(root).Single();
                 ListBox list = Elements<ListBox>(cleaner).Single();
@@ -61,7 +70,7 @@ namespace RightLoom.Tests
                     if (e.Action == NotifyCollectionChangedAction.Reset)
                         ++resets;
                 };
-                Click(Elements<Button>(container).Single());
+                Click(Elements<CheckBox>(container).Single());
                 Layout(root);
                 TestHarness.Require(expected.Hidden && expected == list.SelectedItem && source == list.ItemsSource && resets == 0 &&
                     container == list.ItemContainerGenerator.ContainerFromItem(expected) && offset > 0 &&
@@ -92,10 +101,10 @@ namespace RightLoom.Tests
                 Layout(root);
                 resets = 0;
                 var handlerRow = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(handlers[0]);
-                Click(Elements<Button>(handlerRow).Single());
+                Click(Elements<CheckBox>(handlerRow).Single());
                 TestHarness.Require(handlers.All(e => e.Blocked) && resets == 0 && list.SelectedItem == handlers[0],
                     "COM block updates every alias in memory without resetting the visible list");
-                Click(Elements<Button>(handlerRow).Single());
+                Click(Elements<CheckBox>(handlerRow).Single());
                 TestHarness.Require(handlers.All(e => !e.Blocked) && resets == 0, "COM restore updates every alias in place");
                 search.Clear();
                 Layout(root);
@@ -108,8 +117,9 @@ namespace RightLoom.Tests
                 });
                 TestHarness.Require(Elements<TextBlock>(detail).Any(t => t.Text.Contains("--run copy-path-no-quotes")),
                     "debounced detail shows the last selection and inherited command");
+                window.Workbench.Mode(0);
                 Render(root, "light");
-                Click(Elements<Button>(root).Single(b => Object.Equals(b.Content, "浅色")));
+                Click(Elements<Button>(root).Single(b => Object.Equals(b.Content, "外观")));
                 Render(root, "dark");
                 TestHarness.Require(look.IsDark, "shipping workbench renders both themes offscreen");
                 ActionsChecks.Preview(window, fixture);
@@ -117,11 +127,11 @@ namespace RightLoom.Tests
                 foreach (string theme in new[] { "light", "dark" })
                 {
                     window.ApplyTheme(theme);
-                    foreach (int page in new[] { 3, 4 })
+                    foreach (int page in new[] { 2, 3 })
                     {
                         window.Navigate(page);
                         Layout(root);
-                        var panel = page == 3 ? (FrameworkElement)Elements<GuardView>(root).Single() : Elements<HistoryView>(root).Single();
+                        var panel = page == 2 ? (FrameworkElement)Elements<GuardView>(root).Single() : Elements<HistoryView>(root).Single();
                         TestHarness.Require(Elements<Button>(panel).All(b =>
                         {
                             Rect bounds = b.TransformToAncestor(panel).TransformBounds(new Rect(b.RenderSize));
@@ -135,9 +145,10 @@ namespace RightLoom.Tests
 
         private static void GuardHistory(MainWindow window, FrameworkElement root, MenuFixture fixture)
         {
-            window.Navigate(3);
+            window.Navigate(2);
             Layout(root);
             GuardView guard = Elements<GuardView>(root).Single();
+            StudioChecks.Junk(window,guard,fixture);
             Click(Elements<Button>(guard).Single(b => Object.Equals(b.Content, "保存当前为基线")));
             WaitFor(() => guard.IsEnabled && File.Exists(Path.Combine(AppPaths.Data, "snapshot.json")));
             const string path = @"Classes\DesktopBackground\shell\ReviewUpload";
@@ -154,7 +165,7 @@ namespace RightLoom.Tests
             WaitFor(() => guard.IsEnabled && Elements<Button>(guard).Any(b => Object.Equals(b.Content, "撤销上次拦截") && !b.IsEnabled));
             TestHarness.Require(!fixture.Gateway.KeyExists(false, path) && Elements<Button>(guard).Any(b => b.IsEnabled &&
                 Object.Equals(b.Content, "隐藏菜单")), "guard undo restores the registry and re-enables the finding");
-            window.Navigate(4);
+            window.Navigate(3);
             Layout(root);
             var history = Elements<HistoryView>(root).Single();
             TestHarness.Require(Elements<TextBlock>(history).Any(t => t.Text == "巡检拦截 · 1 条规则") &&
@@ -178,7 +189,9 @@ namespace RightLoom.Tests
                 {
                     window.Show();
                     window.UpdateLayout();
-                    ListBox list = Elements<ListBox>(window).Single();
+                    window.Workbench.Mode(2);
+                    window.UpdateLayout();
+                    ListBox list = Elements<ListBox>(Elements<CleanerView>(window).Single()).Single();
                     WaitFor(() => list.IsEnabled && list.Items.Count > 35);
                     list.SelectedIndex = 35;
                     var entry = (MenuEntry)list.SelectedItem;
@@ -190,7 +203,7 @@ namespace RightLoom.Tests
                     WaitFor(() => Keyboard.FocusedElement == item);
                     double offset = Elements<ScrollViewer>(list).First().VerticalOffset;
                     bool hidden = entry.Hidden;
-                    Click(Elements<Button>(item).Single());
+                    Click(Elements<CheckBox>(item).Single());
                     list.UpdateLayout();
                     TestHarness.Require(entry.Hidden != hidden && Keyboard.FocusedElement == item &&
                         list.SelectedItem == entry && Math.Abs(Elements<ScrollViewer>(list).First().VerticalOffset - offset) < 1,
@@ -203,7 +216,7 @@ namespace RightLoom.Tests
             }
         }
 
-        internal static void Click(Button button)
+        internal static void Click(System.Windows.Controls.Primitives.ButtonBase button)
         {
             if (!button.IsEnabled)
                 throw new InvalidOperationException("Unexpected disabled control: " + button.Content);
@@ -217,7 +230,7 @@ namespace RightLoom.Tests
             root.UpdateLayout();
         }
 
-        private static void WaitFor(Func<bool> ready)
+        internal static void WaitFor(Func<bool> ready)
         {
             Stopwatch watch = Stopwatch.StartNew();
             while (!ready())

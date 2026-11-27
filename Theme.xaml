@@ -3,10 +3,10 @@
     <DrawingImage x:Key="AppMark">
         <DrawingImage.Drawing>
             <DrawingGroup>
-                <GeometryDrawing Brush="#123C38" Geometry="M 11,0 H 53 Q 64,0 64,11 V 53 Q 64,64 53,64 H 11 Q 0,64 0,53 V 11 Q 0,0 11,0 Z"/>
-                <GeometryDrawing Brush="#DEF2E7" Geometry="M 12,15 H 52 V 20 H 12 Z M 12,29 H 32 V 34 H 12 Z M 12,43 H 27 V 48 H 12 Z"/>
-                <GeometryDrawing Brush="#A9E773" Geometry="M 39,29 H 55 Q 58,29 58,32 V 49 Q 58,52 55,52 H 39 Q 36,52 36,49 V 32 Q 36,29 39,29 Z"/>
-                <GeometryDrawing Brush="#123C38" Geometry="M 43,34 H 53 V 37 H 46 V 40 H 52 V 43 H 46 V 48 H 43 Z"/>
+                <GeometryDrawing Brush="#141821" Geometry="M 11,0 H 53 Q 64,0 64,11 V 53 Q 64,64 53,64 H 11 Q 0,64 0,53 V 11 Q 0,0 11,0 Z"/>
+                <GeometryDrawing Brush="#E5E7EB" Geometry="M 12,15 H 52 V 20 H 12 Z M 12,29 H 32 V 34 H 12 Z M 12,43 H 27 V 48 H 12 Z"/>
+                <GeometryDrawing Brush="#3B82F6" Geometry="M 39,29 H 55 Q 58,29 58,32 V 49 Q 58,52 55,52 H 39 Q 36,52 36,49 V 32 Q 36,29 39,29 Z"/>
+                <GeometryDrawing Brush="#FFFFFF" Geometry="M 43,34 H 53 V 37 H 46 V 40 H 52 V 43 H 46 V 48 H 43 Z"/>
             </DrawingGroup>
         </DrawingImage.Drawing>
     </DrawingImage>
@@ -24,20 +24,22 @@
     <Style TargetType="Button">
         <Setter Property="Background" Value="{DynamicResource Surface}"/>
         <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-        <Setter Property="Padding" Value="14,9"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+        <Setter Property="Padding" Value="12,7"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Frame" Background="{TemplateBinding Background}" CornerRadius="6"
-                            BorderThickness="1" BorderBrush="{DynamicResource Line}" Padding="{TemplateBinding Padding}">
+                            BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="Center" RecognizesAccessKey="True"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="Frame" Property="Opacity" Value="0.78"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Accent}"/>
@@ -51,10 +53,61 @@
     </Style>
     <ControlTemplate x:Key="PillButton" TargetType="Button">
         <Border Padding="12,6" CornerRadius="18" Background="{DynamicResource Selected}"
-                BorderBrush="{DynamicResource Accent}" BorderThickness="1">
+                BorderThickness="0">
             <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
         </Border>
     </ControlTemplate>
+    <Style x:Key="ToggleSwitch" TargetType="CheckBox">
+        <Setter Property="Width" Value="36"/><Setter Property="Height" Value="20"/>
+        <Setter Property="Cursor" Value="Hand"/><Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Template"><Setter.Value>
+            <ControlTemplate TargetType="CheckBox">
+                <Border x:Name="Track" CornerRadius="10" Background="{DynamicResource Line}">
+                    <Ellipse x:Name="Thumb" Width="14" Height="14" Fill="White" Margin="3,0" HorizontalAlignment="Left">
+                        <Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform>
+                    </Ellipse>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="{DynamicResource Accent}"/>
+                        <Trigger.EnterActions><BeginStoryboard><Storyboard>
+                            <DoubleAnimation Storyboard.TargetName="Thumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                             To="16" Duration="0:0:0.10"/>
+                        </Storyboard></BeginStoryboard></Trigger.EnterActions>
+                        <Trigger.ExitActions><BeginStoryboard><Storyboard>
+                            <DoubleAnimation Storyboard.TargetName="Thumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                             To="0" Duration="0:0:0.10"/>
+                        </Storyboard></BeginStoryboard></Trigger.ExitActions>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderThickness" Value="1"/>
+                        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Keycap" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="FontFamily" Value="Consolas"/><Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="15"/><Setter Property="Padding" Value="0"/>
+        <Setter Property="BorderThickness" Value="1,1,1,2.5"/>
+        <Setter Property="Width" Value="30"/><Setter Property="Height" Value="28"/>
+    </Style>
+    <Style x:Key="SegmentedBar" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource SurfaceSubtle}"/>
+        <Setter Property="CornerRadius" Value="9"/><Setter Property="Padding" Value="3"/>
+    </Style>
+    <Style x:Key="MenuCanvasRow" TargetType="ListBoxItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Row" CornerRadius="6" Background="Transparent"><ContentPresenter/></Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource SurfaceSubtle}"/></Trigger>
+                <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions><Condition Property="IsSelected" Value="True"/><Condition Property="Tag" Value="conflict"/></MultiTrigger.Conditions>
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource SelectedConflict}"/>
+                </MultiTrigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style TargetType="ScrollBar">
         <Style.Triggers>
             <Trigger Property="Orientation" Value="Vertical">
@@ -93,7 +146,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Row" Padding="10,9" CornerRadius="7" BorderThickness="1"
+                    <Border x:Name="Row" Padding="10,8" CornerRadius="6" BorderThickness="0"
                             Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}">
                         <ContentPresenter/>
                     </Border>
@@ -129,8 +182,8 @@
                     Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center">
                 <TextBlock x:Name="StatusText" Text="{Binding Status}" Foreground="{DynamicResource Quiet}" FontSize="12"/>
             </Border>
-            <Button Grid.Column="3" Content="{Binding ToggleLabel}" IsEnabled="{Binding CanToggle}" Focusable="False"
-                    Padding="8,4" VerticalAlignment="Center"/>
+            <CheckBox Grid.Column="3" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Shown, Mode=OneWay}"
+                      AutomationProperties.Name="{Binding ToggleLabel}" ToolTip="{Binding ToggleLabel}" Focusable="False" IsEnabled="{Binding CanToggle}"/>
         </Grid>
         <DataTemplate.Triggers>
             <DataTrigger Binding="{Binding Active}" Value="True">

@@ -95,6 +95,7 @@ namespace RightLoom
         internal string VendorDisplay;
         internal MenuEntry RegistryEntry;
         internal string TargetClsid;
+        internal string ServerPath;
         internal string[] SiblingLabels = new string[0];
         internal bool CanToggle;
         internal bool CanShift;
@@ -134,9 +135,22 @@ namespace RightLoom
         internal readonly LiveHotkeySlot[] HotkeySlots = Enumerable.Range('A', 26)
             .Select(k => new LiveHotkeySlot((char)k)).ToArray();
 
+        internal void UpdateSlots()
+        {
+            foreach (var slot in HotkeySlots)
+                slot.Owners.Clear();
+            foreach (var row in VisibleItems)
+                IndexKey(row);
+        }
+
         internal void AddVisible(LiveMenuItem row)
         {
             VisibleItems.Add(row);
+            IndexKey(row);
+        }
+
+        private void IndexKey(LiveMenuItem row)
+        {
             string key = row.Mnemonic;
             if (!row.IsSeparator && key != null && key.Length == 1 && key[0] >= 'A' && key[0] <= 'Z')
                 HotkeySlots[key[0] - 'A'].Owners.Add(row);

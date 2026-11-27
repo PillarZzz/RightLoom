@@ -27,17 +27,33 @@ namespace RightLoom
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 using (var look = new Look(app, "light", registry))
                 {
-                    var window = new MainWindow(look, new Settings(), delegate { }, s => Task.FromResult(SampleMenu()), registry);
+                    System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                    var builder = new LiveMenuBuilder(registry);
+                    LiveMenuDocument current = null;
+                    var window = new MainWindow(look, new Settings(), delegate { }, source: registry, readMenu: target =>
+                    {
+                        current = builder.Build(target,PreviewRegistry.Menu(target));
+                        return Task.FromResult(current);
+                    });
                     try
                     {
-                        window.PresentIndex(index, true, false);
-                        string[] files = { "01-cleaner-light", "02-cleaner-dark", "03-hotkeys-light", "04-hotkeys-dark",
-                            "05-actions-light", "06-guard-light", "07-history-light" };
-                        int[] pages = { 0, 0, 1, 1, 2, 3, 4 };
+                        window.PresentIndex(index, true, new LegacyMigration(registry,temp,typeof(App).Assembly.Location).CatalogScopes() != 0);
+                        string[] files = { "01-workbench-light", "02-workbench-dark", "03-workbench-png-conflict", "04-actions-light",
+                            "05-junk-guard-light", "06-junk-guard-dark", "07-history-light" };
+                        int[] pages = { 0, 0, 0, 1, 2, 2, 3 };
                         for (int i = 0; i < files.Length; ++i)
                         {
                             window.ApplyTheme(files[i].EndsWith("dark", StringComparison.Ordinal) ? "dark" : "light");
                             window.Navigate(pages[i]);
+                            if (i == 2)
+                                window.Workbench.OpenPreset(1);
+                            if (i <= 2)
+                                window.Workbench.Select(current.VisibleItems.Single(r => r.DisplayName == (i == 2 ? "向右旋转" : "上传至ima知识库")));
+                            var deadline = DateTime.UtcNow.AddSeconds(10);
+                            while (window.ScanningJunk && DateTime.UtcNow < deadline)
+                                Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(delegate { }));
+                            if (window.ScanningJunk)
+                                throw new TimeoutException("预览残留扫描超时。");
                             Render((FrameworkElement)window.Content, Path.Combine(output, files[i] + ".png"));
                         }
                     }
@@ -55,13 +71,15 @@ namespace RightLoom
 
         private static MenuIndex Populate(PreviewRegistry registry, string directory)
         {
-            const string executable = @"D:\工具\RightLoom.exe";
+            string executable = typeof(App).Assembly.Location;
+            registry.SeedStudio();
             var scanner = new RegistryScanner(registry, executable);
             var store = new TransactionStore(registry, directory);
             var guard = new SnapshotGuard(directory, store);
             const string shell = @"Classes\*\shell\";
             Action<string, string, string> set = (key, name, text) => registry.Write(key, name,
                 RegistryData.From(RegistryValueKind.String, text));
+            set(LegacyMigration.Verbs[0], "", "复制路径（旧版）");
             set(shell + "Favorites", "", "添加到收藏夹(&F)");
             set(shell + "Archive", "", "添加到压缩包(&A)");
             set(shell + "Notes", "", "用记事本打开(&N)");
@@ -105,24 +123,7 @@ namespace RightLoom
             AtomicJson.Save(Path.Combine(directory, "transactions.json"), history);
             registry.Write(shell + "Share", "LegacyDisable", null);
             set(shell + "Cloud", "", "上传到云盘");
-            MenuIndex sample = scanner.Scan();
-            // Present the conflict's primary action first, with the portable example path in its detail pane.
-            MenuEntry featured = sample.Entries.Single(e => e.Path == shell + "RightLoom.copy-path-no-quotes");
-            sample.Entries.Remove(featured);
-            sample.Entries.Insert(0, featured);
-            return sample;
-        }
-
-        private static ProbeOutcome SampleMenu()
-        {
-            var menu = new ProbeResult();
-            string[] titles = { "复制路径（无引号）(&F)", "添加到收藏夹(&F)", "添加到压缩包(&A)", "复制 SHA256(&H)",
-                "用记事本打开(&N)", "在编辑器中查看(&E)", "剪切(&T)", "复制(&C)", "删除(&D)", "属性(&R)" };
-            string[] verbs = { "RightLoom.copy-path-no-quotes", "Favorites", "Archive", "RightLoom.copy-sha256",
-                "Notes", "RightLoom.open-notes", "cut", "copy", "delete", "properties" };
-            for (int i = 0; i < titles.Length; ++i)
-                menu.Items.Add(ProbeItem.Create(titles[i], verbs[i], false, i));
-            return new ProbeOutcome(menu, "示例菜单 · " + titles.Length + " 项");
+            return scanner.Scan();
         }
 
         private static void Render(FrameworkElement root, string file)

@@ -143,50 +143,45 @@ namespace RightLoom.Tests
             foreach (string theme in new[] { "light", "dark" })
             {
                 window.ApplyTheme(theme);
-                foreach (int page in new[] { 1, 2 })
-                {
-                    window.Navigate(page);
-                    WorkbenchChecks.Render(root, theme, page == 1 ? "hotkeys" : "actions");
-                    FrameworkElement view = page == 1 ? (FrameworkElement)WorkbenchChecks.Elements<HotkeyStudioView>(root).Single() :
-                        WorkbenchChecks.Elements<ActionsView>(root).Single();
-                    var buttons = WorkbenchChecks.Elements<Button>(view).Where(b => b.Visibility == Visibility.Visible).ToList();
-                    TestHarness.Require(buttons.Count >= (page == 1 ? 33 : 13) && buttons.All(b =>
+                window.Navigate(1);
+                WorkbenchChecks.Render(root,theme,"actions");
+                var actions = WorkbenchChecks.Elements<ActionsView>(root).Single();
+                TestHarness.Require(WorkbenchChecks.Elements<CheckBox>(actions).Count() >= 7 &&
+                    WorkbenchChecks.Elements<Button>(actions).Where(b => b.Visibility == Visibility.Visible).All(b =>
                     {
-                        Rect rect = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));
-                        return rect.Left >= -1 && rect.Right <= view.ActualWidth + 1;
-                    }), "all action and key controls fit the " + theme + " " + (page == 1 ? "matrix" : "catalog") + " viewport");
-                }
+                        Rect rect = b.TransformToAncestor(actions).TransformBounds(new Rect(b.RenderSize));
+                        return rect.Left >= -1 && rect.Right <= actions.ActualWidth + 1;
+                    }), "catalog switches and keyboard controls fit the " + theme + " viewport");
             }
             store.Undo(demo);
-            window.Navigate(1);
+            window.Navigate(0);
+            window.Workbench.Mode(0);
             WorkbenchChecks.Layout(root);
-            var studio = WorkbenchChecks.Elements<HotkeyStudioView>(root).Single();
-            var matrix = WorkbenchChecks.Elements<KeyboardMatrixControl>(studio).Single();
-            Button[] caps = matrix.Children.Cast<Button>().ToArray();
-            int count = WorkbenchChecks.Elements<Button>(studio).Count(b => Object.Equals(b.Content, "隐藏"));
-            WorkbenchChecks.Click(WorkbenchChecks.Elements<Button>(studio).Last(b => Object.Equals(b.Content, "隐藏")));
-            TestHarness.Require(count - 1 == WorkbenchChecks.Elements<Button>(studio).Count(b => Object.Equals(b.Content, "隐藏")) &&
-                caps.SequenceEqual(matrix.Children.Cast<Button>()), "conflict resolution updates owners in place and retains all keycaps");
-            WorkbenchChecks.Click(caps[25]);
-            WorkbenchChecks.Click(WorkbenchChecks.Elements<Button>(studio).Single(b => Object.Equals(b.Content, "绑定动作到此键")));
+            var radar = WorkbenchChecks.Elements<LiveInspector>(root).Single();
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<Button>(radar).Single(b => Object.Equals(b.Content,"Z")));
             WorkbenchChecks.Layout(root);
             var library = WorkbenchChecks.Elements<ActionsView>(root).Single();
-            WorkbenchChecks.Click(WorkbenchChecks.Elements<Button>(library).First(b => Object.Equals(b.Content, "绑定 Z")));
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<Button>(library).First(b => Object.Equals(b.Content,"绑定 Z")));
             TestHarness.Require(new ActionCatalog(AppPaths.Data).Load().Any(a => a.Enabled && a.Key == "Z"),
-                "free slot binds a selected library action to the originating scene");
+                "free radar slot binds the chosen action in its originating scene");
             var first = new ActionCatalog(AppPaths.Data).Load().First();
             first.Key = "F";
             registrar.Save(first);
-            window.Navigate(2);
+            window.Navigate(1);
             WorkbenchChecks.Layout(root);
-            WorkbenchChecks.Click(WorkbenchChecks.Elements<Button>(library).First(b => Object.Equals(b.Content, "停用")));
-            WorkbenchChecks.Click(WorkbenchChecks.Elements<Button>(library).First(b => Object.Equals(b.Content, "启用")));
-            var jump = WorkbenchChecks.Elements<Button>(library).Single(b => Object.Equals(b.Content, "前往快捷键台"));
-            TestHarness.Require(jump.Visibility == Visibility.Visible, "enabling an occupied action reports its conflicting scene");
+            var firstRow = WorkbenchChecks.Elements<ActionRowView>(library).First();
+            var toggle = WorkbenchChecks.Elements<CheckBox>(firstRow).Single();
+            WorkbenchChecks.Click(toggle);
+            WorkbenchChecks.Click(toggle);
+            var jump = WorkbenchChecks.Elements<Button>(library).Single(b => Object.Equals(b.Content,"查看冲突键位"));
+            WorkbenchChecks.WaitFor(() => jump.Visibility == Visibility.Visible);
+            TestHarness.Require(WorkbenchChecks.Elements<ActionRowView>(library).First() == firstRow && toggle.IsChecked == true,
+                "action toggle keeps its original container and updates catalog state");
             WorkbenchChecks.Click(jump);
             WorkbenchChecks.Layout(root);
-            TestHarness.Require(WorkbenchChecks.Elements<KeyboardMatrixControl>(root).Single().Selected == 'F',
-                "conflict notice opens the corresponding scene and key");
+            var list = WorkbenchChecks.Elements<ListBox>(window.Workbench).First(l => l.Items.OfType<LiveMenuRow>().Any());
+            TestHarness.Require(((LiveMenuRow)list.SelectedItem).Item.Mnemonic == "F",
+                "catalog conflict notice opens and selects the occupied menu key");
         }
     }
 }

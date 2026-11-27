@@ -11,7 +11,8 @@ namespace RightLoom
         private readonly Action<ActionDefinition> save;
         private readonly TextBlock title = Look.Text("", 16, "Ink");
         private readonly TextBlock state = Look.Text("", 12, "Quiet");
-        private readonly Button keyButton, scopesButton, bindButton, toggle;
+        private readonly Button keyButton, scopesButton, bindButton;
+        private readonly CheckBox toggle;
         private ActionDefinition action;
         private MenuScene bindScene;
         private char bindKey;
@@ -21,7 +22,7 @@ namespace RightLoom
         {
             this.save = save;
             CornerRadius = new CornerRadius(7);
-            BorderThickness = new Thickness(1);
+            BorderThickness = new Thickness(0);
             Margin = new Thickness(0, 0, 0, 5);
             Padding = new Thickness(12, 7, 8, 7);
             SetResourceReference(BackgroundProperty, "Surface");
@@ -42,18 +43,22 @@ namespace RightLoom
             Button(commands, "编辑", () => edit(action));
             if (!ActionCatalog.IsBuiltin(initial.Id))
                 Button(commands, "删除", () => remove(action));
-            toggle = Button(commands, "", delegate
+            toggle = new CheckBox { Margin = new Thickness(12,0,4,0) };
+            toggle.SetResourceReference(StyleProperty, "ToggleSwitch");
+            commands.Children.Add(toggle);
+            toggle.Click += delegate
             {
                 ActionDefinition next = action.Copy();
                 next.Enabled = !next.Enabled;
-                save(next);
-            });
+                try { save(next); }
+                finally { toggle.IsChecked = action.Enabled; }
+            };
             keyButton = Button(row, "", ChooseKey);
-            keyButton.Width = 40;
+            keyButton.SetResourceReference(StyleProperty, "Keycap");
+            keyButton.Width = 36;
             keyButton.Margin = new Thickness(0, 0, 12, 0);
             keyButton.VerticalAlignment = VerticalAlignment.Center;
             keyButton.FontSize = 17;
-            keyButton.SetResourceReference(Control.BackgroundProperty, "Rail");
             keyButton.ToolTip = "修改快捷键";
             StackPanel name = new StackPanel();
             name.Children.Add(title);
@@ -68,6 +73,12 @@ namespace RightLoom
             row.Children.Add(name);
         }
 
+        internal void EndBind()
+        {
+            bindScene = 0;
+            bindButton.Visibility = Visibility.Collapsed;
+        }
+
         internal void Update(ActionDefinition data, MenuScene scene, char key)
         {
             action = data;
@@ -75,8 +86,10 @@ namespace RightLoom
             bindKey = key;
             bindButton.Content = scene == 0 ? "" : "绑定 " + key;
             bindButton.Visibility = scene == 0 ? Visibility.Collapsed : Visibility.Visible;
-            toggle.Content = action.Enabled ? "停用" : "启用";
-            toggle.SetResourceReference(Control.BackgroundProperty, action.Enabled ? "Surface" : "Selected");
+            toggle.IsChecked = action.Enabled;
+            toggle.ToolTip = (action.Enabled ? "停用" : "启用") + action.Title;
+            System.Windows.Automation.AutomationProperties.SetName(toggle, (string)toggle.ToolTip);
+            StudioControls.ColorKey(keyButton, action.Enabled ? HotkeyState.Unique : HotkeyState.Free);
             keyButton.Content = String.IsNullOrEmpty(action.Key) ? "—" : action.Key;
             title.Text = action.Title;
             state.Text = action.Enabled ? "已启用  ·  " : "未启用  ·  ";

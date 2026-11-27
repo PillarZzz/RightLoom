@@ -1,8 +1,5 @@
 using System;
 using System.Reflection;
-using System.Collections.Generic;
-using System.Linq;
-using Microsoft.Win32;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,7 +7,7 @@ using System.Windows.Input;
 
 namespace RightLoom
 {
-    internal sealed class MainWindow : Window
+    internal sealed partial class MainWindow : Window
     {
         private readonly Look look;
         private readonly Settings settings;
@@ -21,6 +18,10 @@ namespace RightLoom
         private readonly OverrideEngine overrides;
         private readonly ClassicMenuService classic;
         private readonly SidebarView sidebar;
+        private readonly LiveWorkspace live;
+        private readonly JunkPanel junk;
+        private readonly Border restartNotice;
+        private bool liveDirty;
         private readonly CleanerView cleaner;
         private readonly DetailPane detail;
         private readonly ShortcutWorkspace shortcuts;
@@ -45,7 +46,8 @@ namespace RightLoom
         }
 
         internal MainWindow(Look look, Settings settings, Action notifyShell,
-            Func<MenuScene, Task<ProbeOutcome>> probe = null, IRegistryGateway source = null)
+            Func<MenuScene, Task<ProbeOutcome>> probe = null, IRegistryGateway source = null,
+            Func<ProbeTarget,Task<LiveMenuDocument>> readMenu = null)
         {
             this.look = look;
             this.settings = settings;
@@ -61,12 +63,13 @@ namespace RightLoom
             profiles = new ProfileExporter(registry, store, AppPaths.Data, typeof(App).Assembly.Location);
             Action export = () => Execute(ExportProfile);
             Action import = () => Execute(ImportProfile);
+            junk = new JunkPanel(new SafeJunkCleaner(registry,store,notifyShell),store,JunkChanged,Execute);
             guard = new GuardView(() => Execute(SaveBaseline), RefreshScan, findings => Execute(() => Block(findings)),
-                tx => Execute(() => RestoreGuard(tx)), export, import);
+                tx => Execute(() => RestoreGuard(tx)), junk);
             history = new HistoryView(tx => Execute(() => Undo(tx)), rows => Execute(() => UndoAll(rows)), export, import);
             Title = App.FullTitle;
-            Width = 1190;
-            Height = 760;
+            Width = 1280;
+            Height = 800;
             MinWidth = 880;
             MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -76,6 +79,19 @@ namespace RightLoom
             shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(158) });
             shell.ColumnDefinitions.Add(new ColumnDefinition());
             Content = shell;
+            AllowDrop = true;
+            PreviewDragOver += delegate(object sender, DragEventArgs e)
+            {
+                e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            PreviewDrop += delegate(object sender, DragEventArgs e)
+            {
+                var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (paths != null && paths.Length > 0)
+                    Execute(delegate { Navigate(0); search.Clear(); live.View.OpenPath(paths[0]); });
+                e.Handled = true;
+            };
             sidebar = new SidebarView(i => Execute(delegate { Navigate(i); }));
             shell.Children.Add(sidebar);
             DockPanel body = new DockPanel();
@@ -87,12 +103,6 @@ namespace RightLoom
                 Execute(ToggleClassic);
             });
             classicButton.SetResourceReference(Control.TemplateProperty, "PillButton");
-            header.Children.Add(classicButton);
-            Button restart = Look.ButtonFor("重启资源管理器", delegate
-            {
-                Execute(RestartExplorer);
-            });
-            header.Children.Add(restart);
             themeButton = Look.ButtonFor("", delegate
             {
                 Execute(ChangeTheme);
@@ -104,25 +114,42 @@ namespace RightLoom
             refresh.ToolTip = "刷新菜单（F5）";
             DockPanel.SetDock(refresh, Dock.Right);
             header.Children.Add(refresh);
+            DockPanel.SetDock(classicButton,Dock.Right);
+            header.Children.Add(classicButton);
             search.VerticalContentAlignment = VerticalAlignment.Center;
             search.Padding = new Thickness(8, 4, 8, 4);
-            search.SetResourceReference(TextBox.BackgroundProperty, "Page");
+            search.Background = System.Windows.Media.Brushes.Transparent;
             search.SetResourceReference(TextBox.ForegroundProperty, "Ink");
             search.SetResourceReference(TextBox.BorderBrushProperty, "Line");
-            search.Margin = new Thickness(8, 2, 12, 2);
-            search.ToolTip = "搜索所有场景（Ctrl+K / Ctrl+F）";
-            System.Windows.Automation.AutomationProperties.SetName(search, "搜索所有场景");
-            Grid searchArea = new Grid();
+            search.BorderThickness = new Thickness(0);
+            search.Margin = new Thickness(0);
+            search.ToolTip = "搜索菜单（Ctrl+K / Ctrl+F）";
+            System.Windows.Automation.AutomationProperties.SetName(search, "搜索菜单");
+            Grid searchArea = new Grid { MinWidth = 160, MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Stretch };
             searchArea.Children.Add(search);
-            TextBlock hint = Look.Text("搜索所有场景   Ctrl+K", 13, "Quiet");
+            TextBlock hint = Look.Text("搜索菜单   Ctrl+K", 13, "Quiet");
             hint.Margin = new Thickness(18, 0, 12, 0);
             hint.VerticalAlignment = VerticalAlignment.Center;
             hint.IsHitTestVisible = false;
             searchArea.Children.Add(hint);
-            header.Children.Add(searchArea);
+            var searchFrame = Look.Surface(searchArea,"SurfaceSubtle",new Thickness(0));
+            searchFrame.CornerRadius = new CornerRadius(9);
+            searchFrame.HorizontalAlignment = HorizontalAlignment.Left;
+            searchFrame.Width = 320;
+            header.Children.Add(searchFrame);
             Border bar = Look.Surface(header, "Surface", new Thickness(0, 0, 0, 1));
             DockPanel.SetDock(bar, Dock.Top);
             body.Children.Add(bar);
+            var restartTools = new WrapPanel();
+            var saved = Look.Text("更改已保存，若右键尚未生效可",13,"Ink");
+            saved.VerticalAlignment = VerticalAlignment.Center;
+            restartTools.Children.Add(saved);
+            restartTools.Children.Add(Look.ButtonFor("重启资源管理器", () => Execute(RestartExplorer)));
+            restartTools.Children.Add(Look.ButtonFor("稍后", () => restartNotice.Visibility = Visibility.Collapsed));
+            restartNotice = Look.Surface(restartTools,"Selected",new Thickness(0));
+            restartNotice.Padding = new Thickness(16,4,12,4);
+            restartNotice.Visibility = Visibility.Collapsed;
+            StudioControls.Top(body,restartNotice);
             status.Margin = new Thickness(18, 5, 0, 5);
             DockPanel.SetDock(status, Dock.Bottom);
             body.Children.Add(status);
@@ -140,11 +167,18 @@ namespace RightLoom
             split.Children.Add(cleaner);
             Grid.SetColumn(detail, 1);
             split.Children.Add(detail);
-            pages.Children.Add(split);
+            var client = new ProbeClient(typeof(App).Assembly.Location);
+            var builder = new LiveMenuBuilder(registry);
+            Func<ProbeTarget,Task<LiveMenuDocument>> loader = readMenu ?? (target => builder.ReadAsync(client,target));
+            live = new LiveWorkspace(split,loader,overrides,e => ModalDialog.EditCaption(this,look,e),
+                (e,text) => shortcuts.SetCaption(e,text,overrides),LiveChanged,ShowRestart,
+                (scene,key) => shortcuts.Bind(scene,key),Execute,search.Clear);
+            pages.Children.Add(live.View);
             pages.Children.Add(other);
-            shortcuts = new ShortcutWorkspace(this, look, registry, store, overrides, scanner, notifyShell, Navigate,
+            shortcuts = new ShortcutWorkspace(this, look, registry, store, (scene,key) => live.View.OpenKey(scene,key), scanner, notifyShell, Navigate,
                 Execute, () => Execute(Migrate), rows =>
                 {
+                    liveDirty = true;
                     cleaner.UpdateRows(rows);
                     foreach (MenuEntry row in rows)
                         detail.RefreshEntry(row);
@@ -155,6 +189,7 @@ namespace RightLoom
                 if (page != 0)
                     Navigate(0);
                 cleaner.Search(search.Text);
+                live.View.Search(search.Text);
             };
             Navigate(0);
             Loaded += delegate
@@ -165,9 +200,13 @@ namespace RightLoom
             {
                 closed = true;
                 shortcuts.Activate(-1);
+                live.Cancel();
             };
             PreviewKeyDown += Keys;
         }
+
+        internal LiveWorkbenchView Workbench { get { return live.View; } }
+        internal bool ScanningJunk { get { return junk.Scanning; } }
 
         private void RefreshScan()
         {
@@ -193,14 +232,17 @@ namespace RightLoom
                 PresentIndex(next, enabled, migration);
                 if (afterScan != null)
                     afterScan();
-                if (page == 3)
+                if (page == 2)
+                {
                     guard.Show(snapshots.Load(), index, snapshots.LastBlock());
-                if (page == 4)
+                    junk.Scan();
+                }
+                if (page == 3)
                     history.Show(store.History());
                 ready = true;
                 status.Text = "已读取 " + index.Entries.Count + " 个注册项" +
                     (index.Unreadable.Count == 0 ? "" : " · " + index.Unreadable.Count + " 处未能读取");
-                if (page == 3)
+                if (page == 2)
                     status.Text += " · 巡检完成";
                 if (!String.IsNullOrEmpty(message))
                     status.Text = message + "   ·   " + status.Text;
@@ -224,6 +266,8 @@ namespace RightLoom
             cleaner.SetIndex(index);
             detail.ShowLegacy(migration);
             shortcuts.SetIndex(index, migration);
+            live.Load(live.View.Target);
+            liveDirty = false;
             ClassicLabel(enabled);
             status.Text = "已读取 " + index.Entries.Count + " 个注册项";
         }
@@ -238,16 +282,17 @@ namespace RightLoom
         {
             classic.SetEnabled(!classicEnabled);
             ClassicLabel(classic.Enabled());
-            status.Text = "菜单设置已保存。重启资源管理器后生效。";
+            ShowRestart();
         }
 
         private void RestartExplorer()
         {
-            classic.RestartExplorer(delegate
+            if (ModalDialog.Ask(this, look, "重启资源管理器？",
+                "桌面和任务栏会暂时消失。请先完成文件复制、移动等操作。", true))
             {
-                return ModalDialog.Ask(this, look, "重启资源管理器？",
-                    "桌面和任务栏会暂时消失。请先完成文件复制、移动等操作。", true);
-            });
+                classic.RestartExplorer(() => true);
+                restartNotice.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void Migrate()
@@ -273,14 +318,17 @@ namespace RightLoom
                     string caption = ModalDialog.EditCaption(this, look, entry);
                     if (caption == null)
                         return;
-                    overrides.SetStaticCaption(entry, caption);
+                    shortcuts.SetCaption(entry, caption, overrides);
                     break;
                 case EntryAction.Shift:
                     overrides.SetStaticShiftOnly(entry, !entry.Shift);
                     break;
                 case EntryAction.Toggle:
                     if (entry.IsCom)
+                    {
                         overrides.SetComBlocked(entry, !entry.Blocked);
+                        ShowRestart();
+                    }
                     else
                         overrides.SetStaticHidden(entry, !entry.Hidden);
                     break;
@@ -297,6 +345,7 @@ namespace RightLoom
                 detail.RefreshEntry(row);
             }
             cleaner.UpdateRows(related);
+            live.ApplyRegistration(entry,action == EntryAction.Caption);
             status.Text = "已更新 · " + entry.Title;
         }
 
@@ -309,17 +358,21 @@ namespace RightLoom
             other.Visibility = page == 0 ? Visibility.Collapsed : Visibility.Visible;
             if (page == 0)
             {
-                detail.SelectEntry(cleaner.Selected);
+                if (liveDirty)
+                {
+                    liveDirty = false;
+                    live.Load(live.View.Target);
+                }
                 return;
             }
-            if (page == 1 || page == 2)
+            if (page == 1)
             {
-                status.Text = "已读取 " + index.Entries.Count + " 个注册项";
-                other.Content = page == 1 ? (UIElement)shortcuts.Studio : shortcuts.Actions;
+                other.Content = shortcuts.Actions;
                 return;
             }
-            if (page == 3)
+            if (page == 2)
             {
+                junk.Scan();
                 guard.Show(snapshots.Load(), index, snapshots.LastBlock());
                 other.Content = guard;
             }
@@ -327,109 +380,6 @@ namespace RightLoom
             {
                 history.Show(store.History());
                 other.Content = history;
-            }
-        }
-
-        private void SaveBaseline()
-        {
-            if (snapshots.Load() != null && !ModalDialog.Ask(this, look, "更新菜单基线？",
-                "将重新读取五个场景。以后的巡检会与这次保存的状态对比。", true))
-                return;
-            RefreshScan(() => snapshots.Save(index), "已保存新基线");
-        }
-
-        private void Block(List<GuardFinding> findings)
-        {
-            var selected = findings.Where(f => f.CanBlock).ToList();
-            if (selected.Count == 0)
-                return;
-            if (selected.Count > 1 && !ModalDialog.Ask(this, look, "批量拦截异常项？",
-                "将处理 " + selected.Select(f => f.Entry.Path).Distinct().Count() + " 个注册项。同一扩展只屏蔽一次，可在操作历史中整批撤销。", true))
-                return;
-            MenuIndex live = scanner.ScanSelected(selected.Select(f => f.Entry));
-            var current = SnapshotGuard.Compare(snapshots.Load(), live);
-            var matches = current.Where(f => f.CanBlock && selected.Any(s => s.Kind == f.Kind &&
-                String.Equals(s.Entry.Path, f.Entry.Path, StringComparison.OrdinalIgnoreCase) &&
-                (!f.Entry.IsCom || f.Entry.Com.Id == s.Entry.Com.Id))).ToList();
-            if (snapshots.Block(matches) == null)
-            {
-                status.Text = "所选项已发生变化或无法读取，请重新巡检。";
-                return;
-            }
-            var handled = new HashSet<string>(matches.Select(f => f.Entry.Path), StringComparer.OrdinalIgnoreCase);
-            var changed = selected.Where(f => handled.Contains(f.Entry.Path)).SelectMany(f => index.Related(f.Entry)).Distinct().ToList();
-            foreach (MenuEntry entry in changed)
-            {
-                if (entry.IsCom)
-                    entry.UserBlocked = true;
-                else
-                {
-                    entry.Hidden = true;
-                    entry.UserKey = true;
-                }
-                entry.Changed();
-                detail.RefreshEntry(entry);
-            }
-            cleaner.UpdateRows(changed);
-            guard.MarkBlocked(changed, snapshots.LastBlock());
-            notifyShell();
-            status.Text = "已拦截 " + handled.Count + " 个注册项" +
-                (live.Unreadable.Count == 0 ? "" : " · " + live.Unreadable.Count + " 处无法读取");
-        }
-
-        private void RestoreGuard(Transaction tx)
-        {
-            if (tx != null && store.Undo(tx.TransactionId))
-            {
-                notifyShell();
-                RefreshScan(null, "已撤销巡检拦截");
-            }
-        }
-
-        private void Undo(Transaction tx)
-        {
-            if (ModalDialog.Ask(this, look, "撤销这次操作？", tx.Summary, true))
-            {
-                store.Undo(tx.TransactionId);
-                notifyShell();
-                RefreshScan(null, "已撤销 · " + tx.Summary);
-            }
-        }
-
-        private void UndoAll(List<Transaction> active)
-        {
-            string message = "即将按从新到旧的顺序撤销 " + active.Count + " 笔事务，涉及 " +
-                active.Sum(t => t.RegistryOps.Count) + " 项注册表操作。相应的动作配置也会还原。";
-            if (ModalDialog.Ask(this, look, "撤销全部生效中的操作？", message, true, "撤销 " + active.Count + " 笔操作"))
-            {
-                store.UndoAll(active.Select(t => t.TransactionId).ToList());
-                notifyShell();
-                RefreshScan(null, "已撤销 " + active.Count + " 笔操作");
-            }
-        }
-
-        private void ExportProfile()
-        {
-            var dialog = new SaveFileDialog { Title = "导出配置", Filter = "右枢配置包 (*.json)|*.json",
-                FileName = "RightLoom-profile.json", DefaultExt = ".json" };
-            if (dialog.ShowDialog(this) == true)
-            {
-                profiles.Export(dialog.FileName);
-                status.Text = "已导出配置 · " + dialog.FileName;
-            }
-        }
-
-        private void ImportProfile()
-        {
-            var dialog = new OpenFileDialog { Title = "导入配置", Filter = "右枢配置包 (*.json)|*.json" };
-            if (dialog.ShowDialog(this) != true)
-                return;
-            MenuProfile profile = ProfileExporter.Read(dialog.FileName);
-            if (ModalDialog.Ask(this, look, "应用迁移配置？", profile.Summary(), true))
-            {
-                profiles.Import(profile);
-                notifyShell();
-                RefreshScan(null, "配置已导入，可在操作历史中撤销");
             }
         }
 
@@ -448,8 +398,8 @@ namespace RightLoom
 
         private void ThemeLabel()
         {
-            themeButton.Content = look.Mode == "system" ? "跟随系统" : look.Mode == "light" ? "浅色" : "深色";
-            themeButton.ToolTip = "切换外观";
+            themeButton.Content = "外观";
+            themeButton.ToolTip = "切换外观 · " + look.Mode;
         }
 
         private void Keys(object sender, KeyEventArgs e)

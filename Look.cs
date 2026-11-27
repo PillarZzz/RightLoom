@@ -13,12 +13,12 @@ namespace RightLoom
 {
     internal sealed class Look : IDisposable
     {
-        private static readonly string[] Roles = { "Page", "Rail", "Surface", "Ink", "Quiet", "Line", "Accent", "Selected",
-            "Danger", "Success", "ConflictSurface", "SelectedConflict", "UniqueSurface" };
-        private static readonly string[] Light = { "#F5F7F5", "#EAF0EC", "#FFFFFF", "#162D28", "#52665D", "#CDD8D1",
-            "#22634C", "#D3E8D8", "#A83432", "#276748", "#FCEDEB", "#F7D6D0", "#E9F3EC" };
-        private static readonly string[] Dark = { "#16221F", "#11201C", "#20312B", "#E9F3EB", "#AEC1B5", "#40564A",
-            "#A4DAB2", "#304C3D", "#FFAAA5", "#98DEB2", "#452C2C", "#593332", "#263C31" };
+        private static readonly string[] Roles = { "Page", "Rail", "Surface", "SurfaceSubtle", "Ink", "Quiet", "Muted", "Line", "Separator",
+            "Accent", "Selected", "Success", "UniqueSurface", "Danger", "ConflictSurface", "SelectedConflict", "Amber", "AmberSurface" };
+        private static readonly string[] Light = { "#F6F7F9", "#EFEFF3", "#FFFFFF", "#F3F4F6", "#111827", "#6B7280", "#9CA3AF", "#E5E7EB", "#ECEEF2",
+            "#2563EB", "#EFF6FF", "#16A34A", "#ECFDF5", "#DC2626", "#FEF2F2", "#FEE2E2", "#D97706", "#FFFBEB" };
+        private static readonly string[] Dark = { "#0F1115", "#13161C", "#181C24", "#212632", "#F3F4F6", "#9CA3AF", "#6B7280", "#272D3B", "#242936",
+            "#60A5FA", "#1C2A44", "#4ADE80", "#132A1E", "#F87171", "#30191C", "#431F24", "#FBBF24", "#2E2412" };
         private static readonly Dictionary<string, SolidColorBrush> BrushesByColor = new Dictionary<string, SolidColorBrush>();
         private static readonly Dictionary<string, Geometry> Icons = new Dictionary<string, Geometry>();
         private static readonly DropShadowEffect Shadow;
@@ -119,7 +119,7 @@ namespace RightLoom
             return icon;
         }
 
-        internal static Grid ElevatedCard(UIElement content)
+        internal static Grid ElevatedCard(UIElement content, double padding = 18)
         {
             Grid grid = new Grid();
             Border shadow = new Border { CornerRadius = new CornerRadius(10), Effect = Shadow, IsHitTestVisible = false };
@@ -128,8 +128,8 @@ namespace RightLoom
             {
                 Child = content,
                 CornerRadius = shadow.CornerRadius,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(24)
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(padding)
             };
             card.SetResourceReference(Border.BackgroundProperty, "Surface");
             card.SetResourceReference(Border.BorderBrushProperty, "Line");

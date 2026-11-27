@@ -22,20 +22,21 @@ namespace RightLoom
         private List<GuardFinding> findings = new List<GuardFinding>();
 
         internal GuardView(Action save, Action inspect, Action<List<GuardFinding>> block, Action<Transaction> undo,
-            Action export, Action import)
+            JunkPanel junk)
         {
             this.block = block;
             Margin = new Thickness(24, 18, 22, 12);
             StackPanel top = new StackPanel();
-            SetDock(top, Dock.Top);
-            Children.Add(top);
+            var content = new StackPanel();
+            Children.Add(new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+            content.Children.Add(StudioControls.Heading("清理与巡检",26));
+            var hero = Look.ElevatedCard(junk);
+            hero.Margin = new Thickness(0,12,2,18);
+            content.Children.Add(hero);
+            content.Children.Add(top);
             DockPanel heading = new DockPanel();
-            WrapPanel transfer = new WrapPanel();
-            transfer.Children.Add(Look.ButtonFor("导出配置", export));
-            transfer.Children.Add(Look.ButtonFor("导入配置", import));
-            SetDock(transfer, Dock.Right);
-            heading.Children.Add(transfer);
-            TextBlock title = Look.Text("快照巡检", 26, "Ink");
+            TextBlock title = Look.Text("快照防复活巡检", 20, "Ink");
             title.FontWeight = FontWeights.SemiBold;
             heading.Children.Add(title);
             top.Children.Add(heading);
@@ -43,11 +44,11 @@ namespace RightLoom
             UniformGrid cards = new UniformGrid { Columns = 3, Margin = new Thickness(0, 14, 0, 9) };
             for (int i = 0; i < Names.Length; ++i)
             {
-                StackPanel body = new StackPanel();
+                StackPanel body = new StackPanel { Orientation = Orientation.Horizontal };
                 body.Children.Add(Look.Text(Names[i], 13, "Quiet"));
-                counts[i] = Look.Text("—", 25, i == 1 ? "Danger" : "Ink");
+                counts[i] = Look.Text("   —", 16, i == 1 ? "Danger" : "Ink");
                 body.Children.Add(counts[i]);
-                cards.Children.Add(Card(body));
+                cards.Children.Add(body);
             }
             top.Children.Add(cards);
             var tools = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -58,12 +59,12 @@ namespace RightLoom
             undoLast = Look.ButtonFor("撤销上次拦截", () => undo(last));
             tools.Children.Add(undoLast);
             top.Children.Add(tools);
-            Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            content.Children.Add(list);
         }
 
         internal static Border Card(UIElement body)
         {
-            Border card = Look.Surface(body, "Surface", new Thickness(1));
+            Border card = Look.Surface(body, "Surface", new Thickness(0));
             card.CornerRadius = new CornerRadius(8);
             card.Padding = new Thickness(14, 9, 14, 9);
             card.Margin = new Thickness(0, 0, 6, 5);
@@ -84,7 +85,7 @@ namespace RightLoom
             for (int i = 0; i < Names.Length; ++i)
             {
                 var group = findings.Where(f => (int)f.Kind == i).ToList();
-                counts[i].Text = group.Count.ToString();
+                counts[i].Text = "   " + group.Count;
                 if (group.Count == 0)
                     continue;
                 var title = Look.Text(Names[i], 16, "Ink");
@@ -126,7 +127,7 @@ namespace RightLoom
             for (int i = 0; i < Names.Length; ++i)
             {
                 int count = findings.Count(f => (int)f.Kind == i);
-                counts[i].Text = count.ToString();
+                counts[i].Text = "   " + count;
                 if (count == 0 && headings[i] != null)
                     headings[i].Visibility = Visibility.Collapsed;
             }

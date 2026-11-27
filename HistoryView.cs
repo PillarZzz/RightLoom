@@ -23,7 +23,7 @@ namespace RightLoom
             StackPanel top = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
             SetDock(top, Dock.Top);
             Children.Add(top);
-            TextBlock title = Look.Text("操作历史", 26, "Ink");
+            TextBlock title = Look.Text("历史与迁移", 26, "Ink");
             title.FontWeight = FontWeights.SemiBold;
             top.Children.Add(title);
             top.Children.Add(summary);

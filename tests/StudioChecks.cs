@@ -1,0 +1,185 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace RightLoom.Tests
+{
+    internal static class StudioChecks
+    {
+        internal static ProbeResult Menu(ProbeTarget target)
+        {
+            var menu = PreviewRegistry.Menu(target);
+            menu.Items.Add(ProbeItem.Create("测试冲突(&F)","FileOnly",false,menu.Items.Count));
+            for (int i = 5; i < 65; i++)
+                menu.Items.Add(ProbeItem.Create("项目工具 " + i,"Row" + i,false,menu.Items.Count));
+            return menu;
+        }
+
+        private static Button Named(DependencyObject root,string label)
+        {
+            return WorkbenchChecks.Elements<Button>(root).Single(b => Object.Equals(b.Content,label));
+        }
+
+        private static LiveMenuRow Row(ListBox list,string title)
+        {
+            return list.Items.Cast<LiveMenuRow>().Single(r => r.Item.DisplayName == title);
+        }
+
+        internal static void Canvas(MainWindow window, FrameworkElement root, MenuFixture fixture, Func<int> probes)
+        {
+            var view = window.Workbench;
+            WorkbenchChecks.WaitFor(() => probes() > 0);
+            WorkbenchChecks.Layout(root);
+            TestHarness.Require(window.AllowDrop && SidebarView.Titles.SequenceEqual(new[] { "右键工作台","快捷动作","清理与巡检","历史与迁移" }),
+                "four Studio destinations and window-wide file drop");
+            ListBox list = WorkbenchChecks.Elements<ListBox>(view).First(l => l.Items.OfType<LiveMenuRow>().Any());
+            var original = list.Items.Cast<LiveMenuRow>().ToArray();
+            var expected = Menu(view.Target).Items;
+            TestHarness.Require(original.Select(r => r.Item.DisplayName).SequenceEqual(expected.Select(r => r.DisplayName)) &&
+                original.Count(r => r.Item.IsSeparator) == expected.Count(r => r.IsSeparator), "canvas preserves probe order and each divider");
+            var radar = WorkbenchChecks.Elements<LiveInspector>(view).Single();
+            var caps = WorkbenchChecks.Elements<Button>(radar).Where(b => b.Content is string && ((string)b.Content).Length == 1).ToArray();
+            TestHarness.Require(caps.Length == 26 && WorkbenchChecks.Elements<CheckBox>(Row(list,"剪切")).All(b => b.Visibility == Visibility.Collapsed),
+                "radar has 26 physical keys and hard-coded commands have no visible switch");
+            var selected = Row(list,"项目工具 38");
+            list.SelectedItem = selected;
+            list.ScrollIntoView(selected);
+            WorkbenchChecks.Layout(root);
+            var scroll = WorkbenchChecks.Elements<ScrollViewer>(list).First();
+            double offset = scroll.VerticalOffset;
+            var neighbor = Row(list,"项目工具 39");
+            int requests = probes();
+            var toggle = WorkbenchChecks.Elements<CheckBox>(selected).Single();
+            WorkbenchChecks.Click(toggle);
+            WorkbenchChecks.Layout(root);
+            WorkbenchChecks.WaitFor(() => WorkbenchChecks.Elements<TextBlock>(radar).Any(t => t.Text == selected.Item.DisplayName));
+            TestHarness.Require(fixture.Gateway.Read(false,selected.Item.RegistryEntry.Path,"LegacyDisable") != null &&
+                !list.Items.Contains(selected) && list.Items.Contains(neighbor) && probes() == requests && offset > 0 &&
+                Math.Abs(offset-scroll.VerticalOffset) <= 1, "static switch preserves inspector, neighboring containers and scroll without another probe");
+            view.Mode(1);
+            WorkbenchChecks.Layout(root);
+            TestHarness.Require(list.SelectedItem == selected,"suppressed selection follows the same row");
+            WorkbenchChecks.Click(toggle);
+            view.Mode(0);
+            WorkbenchChecks.Layout(root);
+            TestHarness.Require(list.Items.Cast<LiveMenuRow>().SequenceEqual(original) &&
+                fixture.Gateway.Read(false,selected.Item.RegistryEntry.Path,"LegacyDisable") == null,"restoring a static verb recovers exact order and original containers");
+            var extension = Row(list,"上传至ima知识库");
+            view.Select(extension.Item);
+            WorkbenchChecks.Layout(root);
+            WorkbenchChecks.WaitFor(() => WorkbenchChecks.Elements<TextBlock>(radar).Any(t => t.Text.Contains("一并隐藏")));
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<CheckBox>(extension).Single());
+            TestHarness.Require(!list.Items.Contains(extension) && !list.Items.Cast<LiveMenuRow>().Any(r => r.Item.DisplayName == "使用ima解读") &&
+                fixture.Gateway.Read(false,WindowsRegistryGateway.Blocked,PreviewRegistry.Ima) != null,"one CLSID switch suppresses both attributed labels");
+            view.Mode(1);
+            WorkbenchChecks.Layout(root);
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<CheckBox>(extension).Single());
+            view.Mode(0);
+            WorkbenchChecks.Layout(root);
+            TestHarness.Require(probes() == requests && original.SequenceEqual(list.Items.Cast<LiveMenuRow>()) &&
+                fixture.Gateway.Read(false,WindowsRegistryGateway.Blocked,PreviewRegistry.Ima) == null,"restoring one extension returns all siblings to their observed positions");
+            WorkbenchChecks.Click(Named(root,"稍后"));
+            var modern = Row(list,"询问 Copilot");
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<CheckBox>(modern).Single());
+            TestHarness.Require(fixture.Gateway.Read(false,WindowsRegistryGateway.Blocked,modern.Item.TargetClsid) != null,
+                "modern extension switch writes its GUID through the transaction engine");
+            view.Mode(1);
+            WorkbenchChecks.Layout(root);
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<CheckBox>(modern).Single());
+            WorkbenchChecks.Click(Named(root,"稍后"));
+            view.Mode(0);
+            WorkbenchChecks.Click(Named(radar,"F"));
+            WorkbenchChecks.Click(Named(radar,"F"));
+            WorkbenchChecks.WaitFor(() => WorkbenchChecks.Elements<Button>(radar).Any(b => Object.Equals(b.Content,"改为 A")));
+            WorkbenchChecks.Click(Named(radar,"改为 A"));
+            TestHarness.Require(fixture.Gateway.Read(false,@"Classes\*\shell\FileOnly","MUIVerb").Scalar.EndsWith("(&A)") &&
+                caps.SequenceEqual(WorkbenchChecks.Elements<Button>(radar).Where(b => b.Content is string && ((string)b.Content).Length == 1)),
+                "one click resolves a conflict while retaining all radar keys");
+            foreach (string path in new[] { Path.Combine(TestHarness.Sandbox,"自选文件.png"),TestHarness.Sandbox })
+            {
+                if (!Directory.Exists(path))
+                    File.WriteAllText(path,"");
+                view.OpenPath(path);
+                WorkbenchChecks.Layout(root);
+                TestHarness.Require(view.Target.CustomPath == path && view.Target.Scene ==
+                    (Directory.Exists(path) ? MenuScene.Folders : MenuScene.AllFiles),"custom probe accepts an actual file or directory");
+            }
+            view.OpenPreset(0);
+            WorkbenchChecks.Layout(root);
+            foreach (var theme in new[] { "light","dark" })
+            {
+                window.ApplyTheme(theme);
+                WorkbenchChecks.Render(root,theme);
+                TestHarness.Require(caps.All(b =>
+                {
+                    Rect r = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));
+                    return r.Left >= 0 && r.Right <= view.ActualWidth && r.Top >= 0 && r.Bottom <= view.ActualHeight;
+                }),theme + " radar keys fit both dimensions of the viewport");
+            }
+            root.Measure(new Size(880,480));
+            root.Arrange(new Rect(0,0,880,480));
+            root.UpdateLayout();
+            var inspectorScroll = WorkbenchChecks.Elements<ScrollViewer>(radar).First();
+            TestHarness.Require(inspectorScroll.ScrollableHeight > 0 && caps.All(b =>
+            {
+                Rect bounds = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));
+                return bounds.Left >= 0 && bounds.Right <= view.ActualWidth + 1;
+            }),"compact window keeps the radar inside the viewport and inspector reachable by scrolling");
+            window.ApplyTheme("light");
+            WorkbenchChecks.Layout(root);
+            Race(fixture);
+        }
+
+        private static void Race(MenuFixture fixture)
+        {
+            var slow = new TaskCompletionSource<LiveMenuDocument>();
+            var builder = new LiveMenuBuilder(fixture.Gateway);
+            var engine = new OverrideEngine(fixture.Gateway,fixture.User,delegate { });
+            var workspace = new LiveWorkspace(new Grid(), target => target.Extension == ".txt" ? slow.Task :
+                Task.FromResult(builder.Build(target,Menu(target))),engine,e => null,delegate { },delegate { },delegate { },
+                delegate { },a => a(),delegate { });
+            workspace.View.OpenPreset(0);
+            workspace.View.OpenPreset(1);
+            slow.SetResult(new LiveMenuDocument());
+            WorkbenchChecks.Layout(workspace.View);
+            var list = WorkbenchChecks.Elements<ListBox>(workspace.View).Single();
+            TestHarness.Require(list.Items.OfType<LiveMenuRow>().Any(r => r.Item.DisplayName == "向右旋转") &&
+                workspace.View.Target.Extension == ".png","late TXT probe cannot replace newer PNG menu or its radar");
+        }
+
+        internal static void Junk(MainWindow window, GuardView guard, MenuFixture fixture)
+        {
+            const string path = @"Classes\*\shell\DeadUiCommand";
+            string seed = fixture.User.Apply("private cleaner UI fixture",new[] {
+                MenuFixture.Set(path,"","旧工具"),MenuFixture.Set(path + @"\command","",ActionRunner.Quote(Path.Combine(TestHarness.Sandbox,"gone-ui.exe"))) });
+            string dangling = fixture.Machine.Apply("private dangling UI fixture",new[] {
+                MenuFixture.Set(@"Classes\Folder\shellex\ContextMenuHandlers\旧测试扩展","","{00000000-CAFE-4000-8000-000000000009}") });
+            var panel = WorkbenchChecks.Elements<JunkPanel>(guard).Single();
+            WorkbenchChecks.Click(Named(panel,"重新扫描"));
+            WorkbenchChecks.WaitFor(() => !window.ScanningJunk);
+            WorkbenchChecks.Layout(guard);
+            var clean = WorkbenchChecks.Elements<Button>(panel).Single(b => b.Content.ToString().StartsWith("一键清理"));
+            string before = fixture.Snapshot();
+            var single = WorkbenchChecks.Elements<Button>(panel).Where(b => Object.Equals(b.Content,"清理")).Single(b =>
+                WorkbenchChecks.Elements<TextBlock>((DockPanel)b.Parent).Any(t => t.Text == "旧工具"));
+            var neighbor = WorkbenchChecks.Elements<Button>(panel).First(b => b != single && Object.Equals(b.Content,"清理"));
+            WorkbenchChecks.Click(single);
+            TestHarness.Require(fixture.Gateway.Read(false,path,"LegacyDisable") != null &&
+                WorkbenchChecks.Elements<Button>(panel).Contains(neighbor) && clean.IsEnabled,
+                "individual junk cleanup keeps unrelated findings and their controls in place");
+            WorkbenchChecks.Click(Named(panel,"撤销上次清理"));
+            WorkbenchChecks.WaitFor(() => guard.IsEnabled && !window.ScanningJunk && before == fixture.Snapshot());
+            WorkbenchChecks.Click(clean);
+            TestHarness.Require(fixture.Gateway.Read(false,path,"LegacyDisable") != null && !clean.IsEnabled,
+                "guard cleanup removes verified findings in place and updates the actionable count");
+            WorkbenchChecks.Click(Named(panel,"撤销上次清理"));
+            WorkbenchChecks.WaitFor(() => guard.IsEnabled && !window.ScanningJunk && clean.IsEnabled);
+            TestHarness.Require(before == fixture.Snapshot(),"guard undo restores original typed registry state and rechecks findings");
+            fixture.User.Undo(seed);
+            fixture.Machine.Undo(dangling);
+        }
+    }
+}

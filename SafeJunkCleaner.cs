@@ -231,7 +231,7 @@ namespace RightLoom
                     else if (blocked.Add(entry.Com.Id))
                         ops.Add(RegistryOp.Set(WindowsRegistryGateway.Blocked, entry.Com.Id, entry.Title, RegistryValueKind.String));
                 }
-                return ops.Count == 0 ? null : store.ApplyLocked(history, "一键清理安全残留（" + verified.Count + " 项）", ops);
+                return ops.Count == 0 ? null : store.ApplyLocked(history, "一键清理安全残留（" + verified.Count + " 项）", ops, category: "safe-junk");
             });
             if (id != null && notify != null)
                 notify();

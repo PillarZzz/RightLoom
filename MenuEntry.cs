@@ -113,6 +113,7 @@ namespace RightLoom
                 return (String.IsNullOrWhiteSpace(owner) ? Origin : owner) + (IsCom ? " · COM 扩展" : " · 静态命令");
             }
         }
+        public bool Shown { get { return IsCom ? !Blocked : !Hidden; } }
         public string ToggleLabel
         {
             get

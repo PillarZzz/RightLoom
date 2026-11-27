@@ -210,7 +210,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--built", action="store_true", help="use the existing release executable")
     parser.add_argument("--headless", action="store_true", help="run release, registry, offscreen UI and headless runner checks")
-    parser.add_argument("--preview-dir", type=Path, help="retain the six offscreen workbench renders")
+    parser.add_argument("--preview-dir", type=Path, help="retain offscreen UI renders")
     parser.add_argument("--visual-review", action="store_true", help="render and validate the seven shipping preview pages")
     options = parser.parse_args()
     released = build.BUILD / "RightLoom.exe" if options.built else build.compile_app()
@@ -259,7 +259,7 @@ def main():
                                  f"headless={headless.returncode}, menus={menus.returncode}).")
             if options.preview_dir:
                 options.preview_dir.mkdir(parents=True, exist_ok=True)
-                for view in ("workbench", "hotkeys", "actions"):
+                for view in ("workbench", "actions"):
                     for theme in ("light", "dark"):
                         image = sandbox / f"{view}-{theme}.png"
                         if struct.unpack(">II", image.read_bytes()[16:24]) != (1160, 720):

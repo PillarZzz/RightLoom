@@ -33,17 +33,20 @@ namespace RightLoom
             Children.Add(top);
             DockPanel header = new DockPanel();
             Button create = Look.ButtonFor("新建自定义动作", () => edit(null));
+            StudioControls.Primary(create);
             SetDock(create, Dock.Right);
             header.Children.Add(create);
-            migration = Look.ButtonFor("升级旧版复制路径菜单", migrate);
+            migration = Look.ButtonFor("发现旧版复制路径菜单   ·   一键升级为多选极速版", migrate);
             SetDock(migration, Dock.Right);
-            header.Children.Add(migration);
-            TextBlock title = Look.Text("动作库", 26, "Ink");
+            migration.SetResourceReference(BackgroundProperty, "AmberSurface");
+            migration.HorizontalAlignment = HorizontalAlignment.Left;
+            TextBlock title = Look.Text("快捷动作", 26, "Ink");
             title.FontWeight = FontWeights.SemiBold;
             header.Children.Add(title);
             top.Children.Add(header);
+            top.Children.Add(migration);
             DockPanel messages = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
-            jump = Look.ButtonFor("前往快捷键台", () => studio(conflictScene, conflictKey));
+            jump = Look.ButtonFor("查看冲突键位", () => studio(conflictScene, conflictKey));
             SetDock(jump, Dock.Right);
             messages.Children.Add(jump);
             notice.VerticalAlignment = VerticalAlignment.Center;
@@ -62,6 +65,9 @@ namespace RightLoom
 
         internal void EndBind()
         {
+            if (bindScene != 0)
+                foreach (var row in rows.Values)
+                    row.EndBind();
             bindScene = 0;
         }
 
@@ -71,6 +77,20 @@ namespace RightLoom
             conflictScene = scene;
             conflictKey = key;
             jump.Visibility = scene == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        internal void UpdateAction(ActionDefinition action)
+        {
+            ActionRowView row;
+            if (rows.TryGetValue(action.Id,out row))
+                row.Update(action,bindScene,bindKey);
+            else
+            {
+                row = new ActionRowView(action,edit,save,remove);
+                rows.Add(action.Id,row);
+                list.Children.Add(row);
+                row.Update(action,bindScene,bindKey);
+            }
         }
 
         internal void Display(List<ActionDefinition> actions, bool legacy)
@@ -83,14 +103,7 @@ namespace RightLoom
             }
             foreach (ActionDefinition action in actions)
             {
-                ActionRowView row;
-                if (!rows.TryGetValue(action.Id, out row))
-                {
-                    row = new ActionRowView(action, edit, save, remove);
-                    rows.Add(action.Id, row);
-                    list.Children.Add(row);
-                }
-                row.Update(action, bindScene, bindKey);
+                UpdateAction(action);
             }
         }
     }

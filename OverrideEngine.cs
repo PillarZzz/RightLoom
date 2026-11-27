@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Win32;
 
 namespace RightLoom
@@ -57,6 +59,44 @@ namespace RightLoom
             entry.Shift = shiftOnly;
             entry.Changed();
             return id;
+        }
+
+        internal bool RestoreMenuItem(LiveMenuItem item)
+        {
+            MenuEntry entry = item.RegistryEntry;
+            var markers = new List<RegistryOp>();
+            if (item.TargetClsid != null)
+                markers.Add(RegistryOp.Change(WindowsRegistryGateway.Blocked,item.TargetClsid,null));
+            if (entry != null && !entry.IsCom)
+            {
+                markers.Add(RegistryOp.Change(entry.Path,"LegacyDisable",null));
+                markers.Add(RegistryOp.Change(entry.Path,"Extended",null));
+            }
+            bool unblocked = false;
+            string id = store.WithHistory(delegate(List<Transaction> history)
+            {
+                if (markers.Any(m => registry.Read(true,m.Path,m.Name) != null))
+                    throw new InvalidOperationException("此项由计算机策略收起。");
+                var remove = markers.Where(m => registry.Read(false,m.Path,m.Name) != null).ToList();
+                if (remove.Count == 0)
+                    return null;
+                unblocked = remove.Any(m => m.Path == WindowsRegistryGateway.Blocked);
+                var prune = history.Where(t => t.State == "active").SelectMany(t => t.RegistryOps)
+                    .SelectMany(op => op.CleanupKeys).Where(p => remove.Any(m =>
+                        String.Equals(m.Path,p,StringComparison.OrdinalIgnoreCase) ||
+                        m.Path.StartsWith(p + "\\",StringComparison.OrdinalIgnoreCase)))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Length);
+                return store.ApplyLocked(history,"恢复菜单 · " + item.DisplayName,remove,prune.ToList());
+            });
+            if (entry != null)
+            {
+                entry.Hidden = entry.Shift = entry.UserBlocked = false;
+                entry.UserKey = registry.KeyExists(false,entry.Path);
+                entry.Changed();
+            }
+            if (id != null)
+                notify();
+            return unblocked;
         }
 
         internal string SetStaticCaption(MenuEntry entry, string newCaption)

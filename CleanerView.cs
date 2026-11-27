@@ -35,7 +35,7 @@ namespace RightLoom
         internal CleanerView(Action<MenuEntry> select, Action<MenuEntry> toggle, Action clearSearch)
         {
             Margin = new Thickness(20, 20, 18, 14);
-            TextBlock title = Look.Text("菜单清理", 28, "Ink");
+            TextBlock title = Look.Text("高级注册表", 20, "Ink");
             title.FontWeight = FontWeights.SemiBold;
             Top(title);
             scenes = Choices(SceneNames, delegate (int i)
@@ -68,7 +68,7 @@ namespace RightLoom
             };
             list.AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate (object sender, RoutedEventArgs e)
             {
-                Button button = e.OriginalSource as Button;
+                CheckBox button = e.OriginalSource as CheckBox;
                 if (button != null && button.DataContext is MenuEntry)
                     toggle((MenuEntry)button.DataContext);
             }));

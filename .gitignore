@@ -1,0 +1,13 @@
+build/
+dist/
+obj/
+bin/
+*.tmp
+*.user
+*.suo
+__pycache__/
+*.pyc
+tests/run-*/
+tests/preview-*/
+.vs/
+.vscode/

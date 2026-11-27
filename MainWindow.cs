@@ -285,16 +285,6 @@ namespace RightLoom
             ShowRestart();
         }
 
-        private void RestartExplorer()
-        {
-            if (ModalDialog.Ask(this, look, "重启资源管理器？",
-                "桌面和任务栏会暂时消失。请先完成文件复制、移动等操作。", true))
-            {
-                classic.RestartExplorer(() => true);
-                restartNotice.Visibility = Visibility.Collapsed;
-            }
-        }
-
         private void Migrate()
         {
             if (ModalDialog.Ask(this, look, "升级复制路径菜单", "在动作库启用复制路径，并收起原菜单。可在操作历史中一并撤销。", true))

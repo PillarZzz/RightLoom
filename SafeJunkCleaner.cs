@@ -229,9 +229,13 @@ namespace RightLoom
                     if (!entry.IsCom)
                         ops.Add(RegistryOp.Set(entry.Path, "LegacyDisable", "", RegistryValueKind.String));
                     else if (blocked.Add(entry.Com.Id))
-                        ops.Add(RegistryOp.Set(WindowsRegistryGateway.Blocked, entry.Com.Id, entry.Title, RegistryValueKind.String));
+                        ops.Add(RegistryOp.Set(WindowsRegistryGateway.Blocked, entry.Com.Id, entry.Title.Trim(), RegistryValueKind.String));
                 }
-                return ops.Count == 0 ? null : store.ApplyLocked(history, "一键清理安全残留（" + verified.Count + " 项）", ops, category: "safe-junk");
+                if (ops.Count == 0)
+                    return null;
+                string counts = ops.Count == verified.Count ? ops.Count + " 项" :
+                    ops.Count + " 项规则 / 覆盖 " + verified.Count + " 处注册";
+                return store.ApplyLocked(history, "一键清理安全残留（" + counts + "）", ops, category: "safe-junk");
             });
             if (id != null && notify != null)
                 notify();

@@ -9,6 +9,20 @@ namespace RightLoom
 {
     internal sealed partial class MainWindow : Window
     {
+        private void RestartExplorer()
+        {
+            var result = classic.RestartExplorer(() => ModalDialog.Ask(this, look, "重启资源管理器？",
+                "桌面和任务栏会暂时消失。请先完成文件复制、移动等操作。如果资源管理器正忙，会保留当前桌面。", true));
+            if (result == ExplorerRestartResult.Restarted)
+                restartNotice.Visibility = Visibility.Collapsed;
+            else if (result == ExplorerRestartResult.Busy &&
+                ModalDialog.Ask(this, look, "资源管理器正忙", ExplorerRestart.BusyMessage + "要打开任务管理器查看吗？", true))
+            {
+                string taskManager = System.IO.Path.Combine(Environment.SystemDirectory, "taskmgr.exe");
+                using (System.Diagnostics.Process.Start(taskManager)) { }
+            }
+        }
+
         private void ShowRestart()
         {
             restartNotice.Visibility = Visibility.Visible;

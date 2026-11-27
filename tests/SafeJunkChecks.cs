@@ -39,7 +39,7 @@ namespace RightLoom.Tests
                 MenuFixture.Set(@"Classes\CLSID\" + dllId + @"\InprocServer32", "", dead),
                 MenuFixture.Set(Handlers + "BadServer", "", corruptId),
                 MenuFixture.Set(@"Classes\CLSID\" + corruptId + @"\InprocServer32", "", corrupt),
-                MenuFixture.Set(Handlers + "Uninstalled", "", absentId),
+                MenuFixture.Set(Handlers + "  Uninstalled", "", absentId),
                 MenuFixture.Set(@"Classes\Directory\shellex\ContextMenuHandlers\SameLostServer", "", dllId),
                 MenuFixture.Set(Handlers + "FileSyncEx", "", goodId),
                 MenuFixture.Set(Handlers + "WorkFolders", "", goodId),
@@ -92,12 +92,16 @@ namespace RightLoom.Tests
             string tx = cleaner.CleanAll(found.Concat(found));
             var history = f.User.History();
             TestHarness.Require(history.Count == count + 1 && history.Last().RegistryOps.Count == 6 &&
-                history.Last().Summary.Contains("7 项") && cleaner.Scan().Count == 0, "one batch hides all findings and deduplicates shared CLSIDs");
+                history.Last().Summary == "一键清理安全残留（6 项规则 / 覆盖 7 处注册）" && cleaner.Scan().Count == 0, "one batch hides all findings and deduplicates shared CLSIDs");
             TestHarness.Require(f.Gateway.Read(false, Static, "LegacyDisable") != null &&
                 f.Gateway.Read(true, Static, "LegacyDisable") == null && f.Gateway.Read(false, user, "Icon").Scalar == "test,3",
                 "machine keys and unrelated user values survive cleanup");
             TestHarness.Require(cleaner.CleanAll(found) == null && f.User.History().Count == count + 1 &&
                 f.User.Undo(tx) && f.Snapshot() == before, "repeat is a no-op and one undo restores typed values and key trees exactly");
+            var single = cleaner.CleanAll(found.Where(i => i.Entry.Com != null && i.Entry.Com.Id == absentId));
+            TestHarness.Require(f.User.History().Last().Summary == "一键清理安全残留（1 项）" &&
+                f.Gateway.Read(false, WindowsRegistryGateway.Blocked, absentId).Scalar == "Uninstalled" &&
+                f.User.Undo(single), "single cleanup keeps compact summary and trims the block description");
             var fault = new GuardAndProfileChecks.FailOnce(f.Gateway);
             var failedStore = new TransactionStore(fault, Path.Combine(dir, "journal"));
             try

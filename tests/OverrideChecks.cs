@@ -150,6 +150,7 @@ namespace RightLoom.Tests
             }
             TestHarness.Require(refused && before == fixture.Snapshot(), "machine block cannot be cleared by a user override");
 
+            CheckExplorerRestart();
             bool asked = false;
             classic.RestartExplorer(delegate
             {
@@ -157,6 +158,87 @@ namespace RightLoom.Tests
                 return false;
             });
             TestHarness.Require(asked, "Explorer restart can be declined before native calls");
+        }
+
+        private sealed class FakeShell : IExplorerShellControl
+        {
+            internal bool Desktop = true;
+            internal bool Busy, FailExit, AutoRestart, FailStart, MissingAfterStart;
+            internal int Starts, Requests, Waits, Delays;
+
+            public IntPtr ShellWindow()
+            {
+                return Desktop ? new IntPtr(7) : IntPtr.Zero;
+            }
+
+            public void RequestExit(IntPtr desktop)
+            {
+                if (desktop != new IntPtr(7))
+                    throw new InvalidOperationException("Unexpected desktop.");
+                Requests++;
+                if (FailExit)
+                {
+                    Desktop = false;
+                    throw new IOException("Simulated shutdown failure.");
+                }
+            }
+
+            public bool WaitForOriginalExit(int milliseconds)
+            {
+                if (milliseconds != 100)
+                    throw new InvalidOperationException("Unexpected polling interval.");
+                Waits++;
+                Desktop = Busy || AutoRestart;
+                return !Busy;
+            }
+
+            public void StartShell()
+            {
+                Starts++;
+                if (FailStart)
+                    throw new IOException("Simulated start failure.");
+            }
+
+            public void Delay(int milliseconds)
+            {
+                if (milliseconds != 100)
+                    throw new InvalidOperationException("Unexpected recovery interval.");
+                Delays++;
+                Desktop = !MissingAfterStart;
+            }
+        }
+
+        private static void CheckExplorerRestart()
+        {
+            var shell = new FakeShell();
+            TestHarness.Require(ExplorerRestart.Run(shell) == ExplorerRestartResult.Restarted &&
+                shell.Requests == 1 && shell.Starts == 1 && shell.Delays == 1 && shell.Desktop,
+                "graceful shell exit starts Explorer once and waits for its desktop");
+
+            shell = new FakeShell { Busy = true };
+            TestHarness.Require(ExplorerRestart.Run(shell) == ExplorerRestartResult.Busy && shell.Requests == 1 &&
+                shell.Waits == 40 && shell.Starts == 0 && shell.Desktop, "busy shell stays running after four seconds");
+
+            shell = new FakeShell { FailExit = true };
+            bool failed = false;
+            try { ExplorerRestart.Run(shell); }
+            catch (IOException) { failed = true; }
+            TestHarness.Require(failed && shell.Starts == 1 && shell.Desktop,
+                "shutdown exception propagates only after the missing desktop is restored");
+
+            shell = new FakeShell { AutoRestart = true };
+            TestHarness.Require(ExplorerRestart.Run(shell) == ExplorerRestartResult.Restarted && shell.Starts == 0,
+                "Windows replacement desktop needs no duplicate launch");
+
+            foreach (bool failStart in new[] { false, true })
+            {
+                shell = new FakeShell { Desktop = false, FailStart = failStart, MissingAfterStart = true };
+                bool guided = false;
+                try { ExplorerRestart.Run(shell); }
+                catch (InvalidOperationException error) { guided = error.Message == ExplorerRestart.RecoveryMessage; }
+                TestHarness.Require(guided && shell.Requests == 0 && shell.Starts == 1 &&
+                    shell.Delays == (failStart ? 0 : 40), "missing desktop has bounded recovery and manual launch guidance");
+            }
         }
 
         private bool EmptyMarker(string path, string name)

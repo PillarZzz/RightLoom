@@ -113,8 +113,54 @@ namespace RightLoom.Tests
                 Render(root, "dark");
                 TestHarness.Require(look.IsDark, "shipping workbench renders both themes offscreen");
                 ActionsChecks.Preview(window, fixture);
+                GuardHistory(window, root, fixture);
+                foreach (string theme in new[] { "light", "dark" })
+                {
+                    window.ApplyTheme(theme);
+                    foreach (int page in new[] { 3, 4 })
+                    {
+                        window.Navigate(page);
+                        Layout(root);
+                        var panel = page == 3 ? (FrameworkElement)Elements<GuardView>(root).Single() : Elements<HistoryView>(root).Single();
+                        TestHarness.Require(Elements<Button>(panel).All(b =>
+                        {
+                            Rect bounds = b.TransformToAncestor(panel).TransformBounds(new Rect(b.RenderSize));
+                            return bounds.Left >= -1 && bounds.Right <= panel.ActualWidth + 1;
+                        }), theme + " guard/history controls fit page " + page);
+                    }
+                }
                 window.Close();
             }
+        }
+
+        private static void GuardHistory(MainWindow window, FrameworkElement root, MenuFixture fixture)
+        {
+            window.Navigate(3);
+            Layout(root);
+            GuardView guard = Elements<GuardView>(root).Single();
+            Click(Elements<Button>(guard).Single(b => Object.Equals(b.Content, "保存当前为基线")));
+            WaitFor(() => guard.IsEnabled && File.Exists(Path.Combine(AppPaths.Data, "snapshot.json")));
+            const string path = @"Classes\DesktopBackground\shell\ReviewUpload";
+            const string title = "巡检联动测试菜单";
+            string seed = fixture.Machine.Apply("guard UI fixture", new[] { MenuFixture.Set(path, "", title) });
+            Click(Elements<Button>(guard).Single(b => Object.Equals(b.Content, "立即巡检")));
+            WaitFor(() => guard.IsEnabled && Elements<TextBlock>(guard).Any(t => t.Text == title));
+            Border row = Elements<Border>(guard).Single(b => b.Tag is Button && Elements<TextBlock>(b).Any(t => t.Text == title));
+            var hide = (Button)row.Tag;
+            Click(hide);
+            TestHarness.Require(fixture.Gateway.Read(false, path, "LegacyDisable") != null && !hide.IsEnabled &&
+                Object.Equals(hide.Content, "已隐藏") && Elements<Border>(guard).Contains(row), "guard blocks a selected row in place after a fresh inspection");
+            Click(Elements<Button>(guard).Single(b => Object.Equals(b.Content, "撤销上次拦截")));
+            WaitFor(() => guard.IsEnabled && Elements<Button>(guard).Any(b => Object.Equals(b.Content, "撤销上次拦截") && !b.IsEnabled));
+            TestHarness.Require(!fixture.Gateway.KeyExists(false, path) && Elements<Button>(guard).Any(b => b.IsEnabled &&
+                Object.Equals(b.Content, "隐藏菜单")), "guard undo restores the registry and re-enables the finding");
+            window.Navigate(4);
+            Layout(root);
+            var history = Elements<HistoryView>(root).Single();
+            TestHarness.Require(Elements<TextBlock>(history).Any(t => t.Text == "巡检拦截 · 1 条规则") &&
+                Elements<Button>(history).Any(b => !b.IsEnabled && Object.Equals(b.Content, "已撤销")),
+                "guard undo is immediately reflected in transaction history");
+            fixture.Machine.Undo(seed);
         }
 
         internal static void CheckKeyboardFocus()

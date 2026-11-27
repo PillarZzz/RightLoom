@@ -8,6 +8,15 @@ namespace RightLoom
         internal static readonly MenuScene[] Values = { MenuScene.AllFiles, MenuScene.Folders,
             MenuScene.DirectoryBackground, MenuScene.DesktopBackground, MenuScene.Drives };
 
+        internal static string Describe(MenuScene scopes)
+        {
+            var names = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < Values.Length; ++i)
+                if ((scopes & Values[i]) != 0)
+                    names.Add(CleanerView.SceneNames[i]);
+            return String.Join("、", names);
+        }
+
         internal static MenuScene Parse(string value)
         {
             string[] aliases = { "file", "folder", "directory-background", "desktop", "drive" };

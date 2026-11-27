@@ -133,8 +133,17 @@ namespace RightLoom
         }
     }
 
+    internal sealed class ActionBackup
+    {
+        public string Id { get; set; }
+        public ActionDefinition Prior { get; set; }
+    }
+
     internal sealed class Transaction
     {
+        public List<ActionBackup> ActionsBefore { get; set; }
+        public string Category { get; set; }
+        public bool CatalogWasAbsent { get; set; }
         public string ActionId { get; set; }
         public ActionDefinition PriorAction { get; set; }
         public string TransactionId

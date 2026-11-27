@@ -11,6 +11,23 @@ namespace RightLoom.Tests
     {
         internal static void Run()
         {
+            string temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
+            if (!String.Equals(temp, Path.Combine(TestHarness.Sandbox, "Temp"), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Probe cleanup requires the private temporary directory.");
+            try
+            {
+                RunChildren();
+            }
+            finally
+            {
+                foreach (string file in Directory.GetFiles(temp, "probe-*.hiv"))
+                    File.Delete(file);
+            }
+            TestHarness.Require(Directory.GetFiles(temp, "probe-*.hiv").Length == 0, "parent cleans private hives after probe processes exit");
+        }
+
+        private static void RunChildren()
+        {
             string root = Path.Combine(TestHarness.Sandbox, "probe seed");
             Directory.CreateDirectory(root);
             using (PrivateRegistry hive = new PrivateRegistry(root))
@@ -77,6 +94,7 @@ namespace RightLoom.Tests
                 if (!child.WaitForExit(3000))
                 {
                     child.Kill();
+                    child.WaitForExit();
                     throw new TimeoutException("stdout probe exceeded deadline");
                 }
                 var json = new JavaScriptSerializer().Deserialize<ProbeResult>(reading.Result);

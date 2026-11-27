@@ -120,6 +120,41 @@ namespace RightLoom
             return rows;
         }
 
+        internal bool Exists { get { return File.Exists(file); } }
+
+        internal void Save(List<ActionDefinition> rows)
+        {
+            AtomicJson.Save(file, rows);
+        }
+
+        internal void RemoveDefaultFile()
+        {
+            var serializer = new JavaScriptSerializer();
+            if (serializer.Serialize(Load().OrderBy(a => a.Id)) == serializer.Serialize(Defaults.OrderBy(a => a.Id)))
+                File.Delete(file);
+        }
+
+        internal void Restore(List<ActionBackup> backups)
+        {
+            if (backups.Count == 0)
+                return;
+            List<ActionDefinition> rows = Load();
+            var serializer = new JavaScriptSerializer();
+            string before = serializer.Serialize(rows);
+            foreach (ActionBackup backup in backups)
+            {
+                int index = rows.FindIndex(a => a.Id == backup.Id);
+                if (backup.Prior == null)
+                    rows.RemoveAll(a => a.Id == backup.Id);
+                else if (index >= 0)
+                    rows[index] = backup.Prior;
+                else
+                    rows.Add(backup.Prior);
+            }
+            if (serializer.Serialize(rows) != before)
+                Save(rows);
+        }
+
         // Called under the transaction mutex, including crash recovery and undo.
         internal void Replace(string id, ActionDefinition value)
         {

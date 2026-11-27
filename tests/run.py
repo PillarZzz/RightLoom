@@ -211,6 +211,7 @@ def main():
     parser.add_argument("--built", action="store_true", help="use the existing release executable")
     parser.add_argument("--headless", action="store_true", help="run release, registry, offscreen UI and headless runner checks")
     parser.add_argument("--preview-dir", type=Path, help="retain the six offscreen workbench renders")
+    parser.add_argument("--visual-review", action="store_true", help="render and validate the seven shipping preview pages")
     options = parser.parse_args()
     released = build.BUILD / "RightLoom.exe" if options.built else build.compile_app()
     verify_release(released)
@@ -229,6 +230,18 @@ def main():
             path.mkdir(exist_ok=True)
             environment[key] = str(path)
         try:
+            if options.visual_review:
+                output = sandbox / "visual"
+                subprocess.run([str(released), "--preview", str(output)], env=environment, cwd=sandbox, timeout=90, check=True)
+                subprocess.run([str(harness), str(sandbox), "visual", str(output)], env=environment, cwd=sandbox,
+                               timeout=30, check=True)
+                destination = options.preview_dir or (build.BUILD / "visual-review")
+                destination.mkdir(parents=True, exist_ok=True)
+                for image in output.glob("*.png"):
+                    shutil.copyfile(image, destination / image.name)
+                print(f"PASS  seven verified shipping previews in {destination}", flush=True)
+                return
+            subprocess.run([str(harness), str(sandbox), "guard-profile"], env=environment, cwd=sandbox, timeout=90, check=True)
             transactions = subprocess.run([str(harness), str(sandbox), "transactions"], env=environment, cwd=sandbox,
                                           timeout=90)
             # The process has released RegLoadAppKey. The next suite gets a fresh private hive.

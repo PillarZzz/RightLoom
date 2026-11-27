@@ -8,7 +8,7 @@ namespace RightLoom
     internal sealed class ModalDialog : Window
     {
         internal ModalDialog(Window owner, Look look, string title, string message, bool confirm,
-            UIElement fields = null, Func<bool> validate = null)
+            UIElement fields = null, Func<bool> validate = null, string warningAction = null)
         {
             Owner = owner;
             Title = title;
@@ -25,7 +25,8 @@ namespace RightLoom
             body.Children.Add(heading);
             TextBlock explanation = Look.Text(message, 14, "Quiet");
             explanation.Margin = new Thickness(0, 12, 0, 22);
-            body.Children.Add(explanation);
+            body.Children.Add(new ScrollViewer { Content = explanation, MaxHeight = SystemParameters.WorkArea.Height * 0.45,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             if (fields != null)
                 body.Children.Add(fields);
             StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -33,6 +34,12 @@ namespace RightLoom
                 row.Children.Add(new Button { Content = "取消", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) });
             Button accept = new Button { Content = confirm ? "确认" : "知道了", IsDefault = true };
             accept.SetResourceReference(Button.BackgroundProperty, "Selected");
+            if (warningAction != null)
+            {
+                accept.Content = warningAction;
+                accept.SetResourceReference(Button.ForegroundProperty, "Danger");
+                accept.SetResourceReference(Button.BackgroundProperty, "ConflictSurface");
+            }
             accept.Click += delegate
             {
                 if (validate == null || validate())
@@ -48,9 +55,9 @@ namespace RightLoom
             };
         }
 
-        internal static bool Ask(Window owner, Look look, string title, string text, bool confirm)
+        internal static bool Ask(Window owner, Look look, string title, string text, bool confirm, string warningAction = null)
         {
-            return ShowShaded(owner, new ModalDialog(owner, look, title, text, confirm));
+            return ShowShaded(owner, new ModalDialog(owner, look, title, text, confirm, warningAction: warningAction));
         }
 
         internal static string EditCaption(Window owner, Look look, MenuEntry entry)

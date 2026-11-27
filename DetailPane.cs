@@ -145,7 +145,7 @@ namespace RightLoom
             shift.Visibility = edit.Visibility = entry.IsCom ? Visibility.Collapsed : Visibility.Visible;
             shift.Content = entry.Shift ? "移出 Shift" : "移入 Shift";
             shift.IsEnabled = !entry.MachineShift;
-            Value("来源", entry.Source + " · " + entry.Origin + " · " + entry.Scope);
+            Value("来源", entry.Source + " · " + entry.Origin + " · " + SceneMap.Describe(entry.Scenes));
             Value("注册表路径", entry.RegistryPath + (entry.UserKey && entry.MachineKey ? "\n" + @"HKLM\Software\" + entry.Path : ""));
             Value("快捷键", entry.IsCom ? "由扩展生成" : entry.Badge == "—" ? "未设置" : entry.Badge);
             Value("命令", entry.Command == null ? null : (entry.MachineCommand ? "HKLM\n" : "HKCU\n") + entry.Command);

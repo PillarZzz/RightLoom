@@ -104,8 +104,27 @@ namespace RightLoom
             stream.Position = header;
             if (reader.ReadUInt32() != 0x4550)
                 return false;
-            stream.Position = header + 22L;
-            return (reader.ReadUInt16() & 0x2000) != 0;
+            stream.Position = header + 6L;
+            int sections = reader.ReadUInt16();
+            stream.Position = header + 20L;
+            int optionalSize = reader.ReadUInt16();
+            if (sections == 0 || (reader.ReadUInt16() & 0x2000) == 0 || optionalSize < 2)
+                return false;
+            long table = header + 24L + optionalSize;
+            if (table + 40L * sections > stream.Length)
+                return false;
+            int magic = reader.ReadUInt16();
+            if (!((magic == 0x10b && optionalSize >= 96) || (magic == 0x20b && optionalSize >= 112)))
+                return false;
+            for (int i = 0; i < sections; ++i)
+            {
+                stream.Position = table + i * 40L + 16;
+                long size = reader.ReadUInt32();
+                long offset = reader.ReadUInt32();
+                if (size != 0 && (offset == 0 || offset + size > stream.Length))
+                    return false;
+            }
+            return true;
         }
     }
 }

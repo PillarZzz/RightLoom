@@ -44,6 +44,10 @@ namespace RightLoom.Tests
                 }
                 else if (args[1] == "headless")
                     HeadlessRunnerChecks.Run();
+                else if (args[1] == "guard-profile")
+                    GuardAndProfileChecks.Run();
+                else if (args[1] == "visual")
+                    VisualChecks.Run(args[2]);
                 else if (args[1] == "probes")
                     ProbeChecks.Run();
                 else if (args[1] == "sleep")

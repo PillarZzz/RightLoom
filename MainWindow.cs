@@ -1,5 +1,8 @@
 using System;
 using System.Reflection;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.Win32;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -21,6 +24,10 @@ namespace RightLoom
         private readonly CleanerView cleaner;
         private readonly DetailPane detail;
         private readonly ShortcutWorkspace shortcuts;
+        private readonly SnapshotGuard snapshots;
+        private readonly ProfileExporter profiles;
+        private readonly GuardView guard;
+        private readonly HistoryView history;
         private readonly Grid pages = new Grid();
         private readonly ContentControl other = new ContentControl();
         private readonly TextBox search = new TextBox();
@@ -38,18 +45,25 @@ namespace RightLoom
         }
 
         internal MainWindow(Look look, Settings settings, Action notifyShell,
-            Func<MenuScene, Task<ProbeOutcome>> probe = null)
+            Func<MenuScene, Task<ProbeOutcome>> probe = null, IRegistryGateway source = null)
         {
             this.look = look;
             this.settings = settings;
             this.notifyShell = notifyShell;
-            IRegistryGateway registry = WindowsRegistryGateway.ForSession();
+            IRegistryGateway registry = source ?? WindowsRegistryGateway.ForSession();
             store = new TransactionStore(registry, AppPaths.Data);
             store.Recover();
             scanner = new RegistryScanner(registry);
             overrides = new OverrideEngine(registry, store, notifyShell);
             classic = new ClassicMenuService(registry, store, notifyShell);
             legacy = new LegacyMigration(registry, AppPaths.LocalData, Assembly.GetExecutingAssembly().Location);
+            snapshots = new SnapshotGuard(AppPaths.Data, store);
+            profiles = new ProfileExporter(registry, store, AppPaths.Data, typeof(App).Assembly.Location);
+            Action export = () => Execute(ExportProfile);
+            Action import = () => Execute(ImportProfile);
+            guard = new GuardView(() => Execute(SaveBaseline), RefreshScan, findings => Execute(() => Block(findings)),
+                tx => Execute(() => RestoreGuard(tx)), export, import);
+            history = new HistoryView(tx => Execute(() => Undo(tx)), rows => Execute(() => UndoAll(rows)), export, import);
             Title = App.FullTitle;
             Width = 1190;
             Height = 760;
@@ -155,7 +169,12 @@ namespace RightLoom
             PreviewKeyDown += Keys;
         }
 
-        private async void RefreshScan()
+        private void RefreshScan()
+        {
+            RefreshScan(null);
+        }
+
+        private async void RefreshScan(Action afterScan, string message = null)
         {
             if (scanning || closed)
                 return;
@@ -171,14 +190,20 @@ namespace RightLoom
                 bool migration = await Task.Run(() => shortcuts.HasLegacy(legacy));
                 if (closed)
                     return;
-                index = next;
-                cleaner.SetIndex(index);
-                detail.ShowLegacy(migration);
-                shortcuts.SetIndex(index, migration);
-                ClassicLabel(enabled);
+                PresentIndex(next, enabled, migration);
+                if (afterScan != null)
+                    afterScan();
+                if (page == 3)
+                    guard.Show(snapshots.Load(), index, snapshots.LastBlock());
+                if (page == 4)
+                    history.Show(store.History());
                 ready = true;
                 status.Text = "已读取 " + index.Entries.Count + " 个注册项" +
                     (index.Unreadable.Count == 0 ? "" : " · " + index.Unreadable.Count + " 处未能读取");
+                if (page == 3)
+                    status.Text += " · 巡检完成";
+                if (!String.IsNullOrEmpty(message))
+                    status.Text = message + "   ·   " + status.Text;
                 status.ToolTip = String.Join("\n", index.Unreadable);
             }
             catch (Exception error)
@@ -191,6 +216,16 @@ namespace RightLoom
                 pages.IsEnabled = true;
                 classicButton.IsEnabled = ready;
             }
+        }
+
+        internal void PresentIndex(MenuIndex next, bool enabled, bool migration)
+        {
+            index = next;
+            cleaner.SetIndex(index);
+            detail.ShowLegacy(migration);
+            shortcuts.SetIndex(index, migration);
+            ClassicLabel(enabled);
+            status.Text = "已读取 " + index.Entries.Count + " 个注册项";
         }
 
         private void ClassicLabel(bool enabled)
@@ -283,44 +318,72 @@ namespace RightLoom
                 other.Content = page == 1 ? (UIElement)shortcuts.Studio : shortcuts.Actions;
                 return;
             }
-            StackPanel panel = new StackPanel { Margin = new Thickness(28) };
-            TextBlock title = Look.Text(SidebarView.Titles[page], 28, "Ink");
-            title.Margin = new Thickness(0, 0, 0, 18);
-            panel.Children.Add(title);
-            if (page == 4)
+            if (page == 3)
             {
-                var history = store.History();
-                history.Reverse();
-                if (history.Count == 0)
-                    panel.Children.Add(Look.Text("暂无操作记录", 15, "Quiet"));
-                foreach (Transaction tx in history)
-                {
-                    StackPanel record = new StackPanel();
-                    record.Children.Add(Look.Text(tx.Summary, 16, "Ink"));
-                    record.Children.Add(Look.Text(DateTime.Parse(tx.TimestampUtc).ToLocalTime().ToString("g") +
-                        (tx.State == "active" ? "  ·  已生效" : "  ·  已撤销"), 13, "Quiet"));
-                    if (tx.State == "active")
-                    {
-                        Button undo = Look.ButtonFor("撤销此操作", delegate
-                        {
-                            Execute(delegate
-                            {
-                                Undo(tx);
-                            });
-                        });
-                        undo.HorizontalAlignment = HorizontalAlignment.Left;
-                        record.Children.Add(undo);
-                    }
-                    Grid card = Look.ElevatedCard(record);
-                    card.Margin = new Thickness(0, 0, 0, 8);
-                    panel.Children.Add(card);
-                }
+                guard.Show(snapshots.Load(), index, snapshots.LastBlock());
+                other.Content = guard;
             }
             else
             {
-                panel.Children.Add(Look.ElevatedCard(Look.Text("菜单快照与变更对比将在第四阶段开放。", 16, "Quiet")));
+                history.Show(store.History());
+                other.Content = history;
             }
-            other.Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        }
+
+        private void SaveBaseline()
+        {
+            if (snapshots.Load() != null && !ModalDialog.Ask(this, look, "更新菜单基线？",
+                "将重新读取五个场景。以后的巡检会与这次保存的状态对比。", true))
+                return;
+            RefreshScan(() => snapshots.Save(index), "已保存新基线");
+        }
+
+        private void Block(List<GuardFinding> findings)
+        {
+            var selected = findings.Where(f => f.CanBlock).ToList();
+            if (selected.Count == 0)
+                return;
+            if (selected.Count > 1 && !ModalDialog.Ask(this, look, "批量拦截异常项？",
+                "将处理 " + selected.Select(f => f.Entry.Path).Distinct().Count() + " 个注册项。同一扩展只屏蔽一次，可在操作历史中整批撤销。", true))
+                return;
+            MenuIndex live = scanner.ScanSelected(selected.Select(f => f.Entry));
+            var current = SnapshotGuard.Compare(snapshots.Load(), live);
+            var matches = current.Where(f => f.CanBlock && selected.Any(s => s.Kind == f.Kind &&
+                String.Equals(s.Entry.Path, f.Entry.Path, StringComparison.OrdinalIgnoreCase) &&
+                (!f.Entry.IsCom || f.Entry.Com.Id == s.Entry.Com.Id))).ToList();
+            if (snapshots.Block(matches) == null)
+            {
+                status.Text = "所选项已发生变化或无法读取，请重新巡检。";
+                return;
+            }
+            var handled = new HashSet<string>(matches.Select(f => f.Entry.Path), StringComparer.OrdinalIgnoreCase);
+            var changed = selected.Where(f => handled.Contains(f.Entry.Path)).SelectMany(f => index.Related(f.Entry)).Distinct().ToList();
+            foreach (MenuEntry entry in changed)
+            {
+                if (entry.IsCom)
+                    entry.UserBlocked = true;
+                else
+                {
+                    entry.Hidden = true;
+                    entry.UserKey = true;
+                }
+                entry.Changed();
+                detail.RefreshEntry(entry);
+            }
+            cleaner.UpdateRows(changed);
+            guard.MarkBlocked(changed, snapshots.LastBlock());
+            notifyShell();
+            status.Text = "已拦截 " + handled.Count + " 个注册项" +
+                (live.Unreadable.Count == 0 ? "" : " · " + live.Unreadable.Count + " 处无法读取");
+        }
+
+        private void RestoreGuard(Transaction tx)
+        {
+            if (tx != null && store.Undo(tx.TransactionId))
+            {
+                notifyShell();
+                RefreshScan(null, "已撤销巡检拦截");
+            }
         }
 
         private void Undo(Transaction tx)
@@ -329,8 +392,44 @@ namespace RightLoom
             {
                 store.Undo(tx.TransactionId);
                 notifyShell();
-                Navigate(page);
-                RefreshScan();
+                RefreshScan(null, "已撤销 · " + tx.Summary);
+            }
+        }
+
+        private void UndoAll(List<Transaction> active)
+        {
+            string message = "即将按从新到旧的顺序撤销 " + active.Count + " 笔事务，涉及 " +
+                active.Sum(t => t.RegistryOps.Count) + " 项注册表操作。相应的动作配置也会还原。";
+            if (ModalDialog.Ask(this, look, "撤销全部生效中的操作？", message, true, "撤销 " + active.Count + " 笔操作"))
+            {
+                store.UndoAll(active.Select(t => t.TransactionId).ToList());
+                notifyShell();
+                RefreshScan(null, "已撤销 " + active.Count + " 笔操作");
+            }
+        }
+
+        private void ExportProfile()
+        {
+            var dialog = new SaveFileDialog { Title = "导出配置", Filter = "右枢配置包 (*.json)|*.json",
+                FileName = "RightLoom-profile.json", DefaultExt = ".json" };
+            if (dialog.ShowDialog(this) == true)
+            {
+                profiles.Export(dialog.FileName);
+                status.Text = "已导出配置 · " + dialog.FileName;
+            }
+        }
+
+        private void ImportProfile()
+        {
+            var dialog = new OpenFileDialog { Title = "导入配置", Filter = "右枢配置包 (*.json)|*.json" };
+            if (dialog.ShowDialog(this) != true)
+                return;
+            MenuProfile profile = ProfileExporter.Read(dialog.FileName);
+            if (ModalDialog.Ask(this, look, "应用迁移配置？", profile.Summary(), true))
+            {
+                profiles.Import(profile);
+                notifyShell();
+                RefreshScan(null, "配置已导入，可在操作历史中撤销");
             }
         }
 

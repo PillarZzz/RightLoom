@@ -36,6 +36,7 @@ namespace RightLoom
     internal sealed class RegistryScanner
     {
         private readonly IRegistryGateway gateway;
+        private readonly string executable;
         private readonly MergedRegistry registry;
         private static readonly Dictionary<string, MenuScene> Scopes = new Dictionary<string, MenuScene>
         {
@@ -48,9 +49,15 @@ namespace RightLoom
             { "Drive", MenuScene.Drives }
         };
 
-        internal RegistryScanner(IRegistryGateway gateway)
+        internal static bool SupportsScope(string scope)
+        {
+            return scope != null && Scopes.Keys.Contains(scope, StringComparer.OrdinalIgnoreCase);
+        }
+
+        internal RegistryScanner(IRegistryGateway gateway, string executable = null)
         {
             this.gateway = gateway;
+            this.executable = executable ?? typeof(App).Assembly.Location;
             registry = new MergedRegistry(gateway);
         }
 
@@ -77,24 +84,7 @@ namespace RightLoom
                     foreach (string name in names)
                     {
                         string path = parent + "\\" + name;
-                        ReadBranch(index, path, delegate
-                        {
-                            MenuEntry entry = new MenuEntry
-                            {
-                                Path = path,
-                                Scope = scope.Key,
-                                Scenes = scope.Value,
-                                UserKey = gateway.KeyExists(false, path),
-                                MachineKey = gateway.KeyExists(true, path)
-                            };
-                            if (!entry.UserKey && !entry.MachineKey)
-                                return;
-                            if (com)
-                                ReadHandler(entry, name, resolver);
-                            else
-                                ReadVerb(entry, name, vendors, resolver);
-                            index.Add(entry);
-                        });
+                        ReadEntry(index, path, scope.Key, com, vendors, resolver);
                     }
                 }
             index.Entries.Sort(delegate (MenuEntry a, MenuEntry b)
@@ -103,6 +93,33 @@ namespace RightLoom
                 return order == 0 ? StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path) : order;
             });
             return index;
+        }
+
+        internal MenuIndex ScanSelected(IEnumerable<MenuEntry> entries)
+        {
+            var index = new MenuIndex();
+            var vendors = new VendorIdentifier();
+            var resolver = new ClsidResolver(registry, vendors);
+            foreach (MenuEntry entry in entries.Distinct())
+                ReadEntry(index, entry.Path, entry.Scope, entry.IsCom, vendors, resolver);
+            return index;
+        }
+
+        private void ReadEntry(MenuIndex index, string path, string scope, bool com, VendorIdentifier vendors, ClsidResolver resolver)
+        {
+            ReadBranch(index, path, delegate
+            {
+                var entry = new MenuEntry { Path = path, Scope = scope, Scenes = Scopes[scope],
+                    UserKey = gateway.KeyExists(false, path), MachineKey = gateway.KeyExists(true, path) };
+                if (!entry.UserKey && !entry.MachineKey)
+                    return;
+                string name = Path.GetFileName(path);
+                if (com)
+                    ReadHandler(entry, name, resolver);
+                else
+                    ReadVerb(entry, name, vendors, resolver);
+                index.Add(entry);
+            });
         }
 
         internal List<MenuEntry> UpdateAction(MenuIndex index, string id)
@@ -179,7 +196,7 @@ namespace RightLoom
             else if (!String.IsNullOrWhiteSpace(entry.Command))
             {
                 entry.Vendor = vendors.Identify(entry.Command);
-                if (String.Equals(entry.Vendor.Path, typeof(App).Assembly.Location, StringComparison.OrdinalIgnoreCase))
+                if (String.Equals(entry.Vendor.Path, executable, StringComparison.OrdinalIgnoreCase))
                 {
                     string[] arguments = NativeMethods.SplitCommand(Environment.ExpandEnvironmentVariables(entry.Command));
                     entry.BuiltInAction = arguments.Length >= 3 && arguments[1] == "--run";

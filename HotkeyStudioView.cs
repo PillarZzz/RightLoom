@@ -123,9 +123,7 @@ namespace RightLoom
             matrix.Show(slots, key);
             HotkeySlot slot = slots[key - 'A'];
             evidence.Text = slot.Owners.Count == 0 ? "此场景中未发现占用 " + key + " 的菜单项。" :
-                String.Join("\n\n", slot.Owners.Select(o => o.Title + (o.Item != null && o.Item.IsSubMenu ? " · 子菜单" : "") +
-                    "\n" + (o.Item != null && !String.IsNullOrEmpty(o.Item.Verb) ? o.Item.Verb :
-                    o.Entry != null ? o.Entry.Scope + " · " + o.Label : o.Label)));
+                String.Join("\n\n", slot.Owners.Select(SourceDetail));
             heading.Text = key + "   " + (slot.State == HotkeyState.Free ? "空闲键位" : slot.State == HotkeyState.Unique ?
                 "独占直达" : "键位冲突 · " + slot.Owners.Count + " 项");
             foreach (var removed in rows.Keys.Except(slot.Owners).ToList())
@@ -151,6 +149,15 @@ namespace RightLoom
                         rekey.Content = "改为 " + free.Key;
                 }
             }
+        }
+
+        private string SourceDetail(HotkeyOwner owner)
+        {
+            if (owner.Entry != null)
+                return owner.Title + "\n" + SceneMap.Describe(owner.Entry.Scenes) + " · " + owner.Label +
+                    "\n" + owner.Entry.RegistryPath;
+            return owner.Title + "\n" + SceneMap.Describe(Scene) + " · " +
+                (owner.Source == HotkeySource.SystemBuiltin ? "资源管理器内置命令" : "由右键菜单提供，注册来源未确认");
         }
 
         private FrameworkElement Row(HotkeyOwner owner)

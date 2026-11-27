@@ -51,10 +51,10 @@ namespace RightLoom
             Icons.Add(key, geometry);
         }
 
-        internal Look(Application app, string mode)
+        internal Look(Application app, string mode, IRegistryGateway source = null)
         {
             this.app = app;
-            registry = WindowsRegistryGateway.ForSession();
+            registry = source ?? WindowsRegistryGateway.ForSession();
             using (Stream input = typeof(Look).Assembly.GetManifestResourceStream("RightLoom.Theme.xaml"))
                 app.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Load(input));
             Apply(mode);

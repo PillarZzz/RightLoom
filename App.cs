@@ -38,6 +38,9 @@ namespace RightLoom
                     case "--probe":
                         return MenuProbe.Run(args);
                     case "--preview":
+                        if (args.Length != 2 || String.IsNullOrWhiteSpace(args[1]))
+                            return 2;
+                        PreviewRenderer.Run(args[1]);
                         return 0;
                     default:
                         return 2;

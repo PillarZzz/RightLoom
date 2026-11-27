@@ -80,7 +80,13 @@ namespace RightLoom
                 if (classKey != null)
                     classKey.Dispose();
                 hive.Dispose();
-                File.Delete(file);
+                // Shell extensions may retain handles until the process exits.
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
     }

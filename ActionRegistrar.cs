@@ -70,7 +70,7 @@ namespace RightLoom
             return tx;
         }
 
-        private List<RegistryOp> Changes(string id, ActionDefinition old, ActionDefinition next)
+        internal List<RegistryOp> Changes(string id, ActionDefinition old, ActionDefinition next)
         {
             var ops = new List<RegistryOp>();
             for (int i = 0; i < SceneMap.Values.Length; ++i)

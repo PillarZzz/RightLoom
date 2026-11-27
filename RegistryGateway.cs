@@ -6,6 +6,8 @@ namespace RightLoom
 {
     internal interface IRegistryGateway
     {
+        string[] SubKeys(bool machine, string path);
+        string[] ValueNames(bool machine, string path);
         bool KeyExists(bool machine, string path);
         RegistryData Read(bool machine, string path, string name);
         void Write(string path, string name, RegistryData data);
@@ -15,6 +17,7 @@ namespace RightLoom
     internal sealed class WindowsRegistryGateway : IRegistryGateway
     {
         internal const string Classes = "Classes";
+        internal const string Theme = @"Microsoft\Windows\CurrentVersion\Themes\Personalize";
         internal const string Blocked = @"Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
         internal string HkcuRootPrefix
         {
@@ -47,22 +50,30 @@ namespace RightLoom
             return new WindowsRegistryGateway(prefix + @"\User", prefix + @"\Machine", RegistryHive.CurrentUser);
         }
 
-        private string Full(bool machine, string path, bool ancestor)
+        private string Full(bool machine, string path, bool ancestor, bool preference = false)
         {
             if (String.IsNullOrEmpty(path) || path.IndexOf('\0') >= 0 || path.EndsWith("\\", StringComparison.Ordinal) ||
                 path.Contains(@"\\") || !(path.Equals(Classes, StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith(Classes + "\\", StringComparison.OrdinalIgnoreCase) ||
                 path.Equals(Blocked, StringComparison.OrdinalIgnoreCase) ||
+                (preference && path.Equals(Theme, StringComparison.OrdinalIgnoreCase)) ||
                 (ancestor && Blocked.StartsWith(path + "\\", StringComparison.OrdinalIgnoreCase))))
                 throw new ArgumentException("Invalid logical registry path.");
             return (machine ? HklmRootPrefix : HkcuRootPrefix) + "\\" + path;
         }
 
-        internal static bool SystemIsDark()
+        public string[] SubKeys(bool machine, string path)
         {
-            using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
-            using (RegistryKey key = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
-                return key != null && Object.Equals(key.GetValue("AppsUseLightTheme"), 0);
+            using (RegistryKey root = Root(machine))
+            using (RegistryKey key = root.OpenSubKey(Full(machine, path, false)))
+                return key == null ? new string[0] : key.GetSubKeyNames();
+        }
+
+        public string[] ValueNames(bool machine, string path)
+        {
+            using (RegistryKey root = Root(machine))
+            using (RegistryKey key = root.OpenSubKey(Full(machine, path, false)))
+                return key == null ? new string[0] : key.GetValueNames();
         }
 
         private RegistryKey Root(bool machine)
@@ -80,7 +91,7 @@ namespace RightLoom
         public RegistryData Read(bool machine, string path, string name)
         {
             using (RegistryKey root = Root(machine))
-            using (RegistryKey key = root.OpenSubKey(Full(machine, path, false)))
+            using (RegistryKey key = root.OpenSubKey(Full(machine, path, false, true)))
             {
                 if (key == null)
                     return null;

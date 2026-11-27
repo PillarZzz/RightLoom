@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Security;
+using System.Text.RegularExpressions;
+
+namespace RightLoom
+{
+    internal sealed class VendorInfo
+    {
+        internal string Path = "";
+        internal string Company = "";
+        internal string Product = "";
+        internal string Description = "";
+        internal bool Missing;
+        internal bool InvalidLibrary;
+        internal bool Unreadable;
+
+        internal bool Microsoft
+        {
+            get
+            {
+                return String.Equals(Company.Trim(), "Microsoft Corporation", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(Company.Trim(), "Microsoft", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
+
+    // Each scan owns its cache. An explicit refresh rechecks replaced or removed files.
+    internal sealed class VendorIdentifier
+    {
+        private readonly Dictionary<string, VendorInfo> cache =
+            new Dictionary<string, VendorInfo>(StringComparer.OrdinalIgnoreCase);
+
+        internal static string BinaryPath(string raw)
+        {
+            string text = Environment.ExpandEnvironmentVariables(raw ?? "").Trim();
+            if (text.StartsWith("\"", StringComparison.Ordinal))
+            {
+                int end = text.IndexOf('"', 1);
+                return end < 0 ? "" : text.Substring(1, end - 1);
+            }
+            Match match = Regex.Match(text, @"^(.+?\.(?:dll|exe|ocx|cpl))(?=\s|,|$)", RegexOptions.IgnoreCase);
+            return match.Success ? match.Groups[1].Value : text;
+        }
+
+        internal VendorInfo Identify(string raw)
+        {
+            string path = BinaryPath(raw);
+            VendorInfo result;
+            if (cache.TryGetValue(path, out result))
+                return result;
+
+            result = new VendorInfo { Path = path };
+            cache.Add(path, result);
+            try
+            {
+                // Resolve a bare system module without consulting the application's working directory.
+                if (path.Length > 0 && path == Path.GetFileName(path))
+                    result.Path = Path.Combine(Environment.SystemDirectory, path);
+                if (String.IsNullOrEmpty(result.Path) || !Path.IsPathRooted(result.Path))
+                {
+                    result.Missing = true;
+                    return result;
+                }
+                using (FileStream file = new FileStream(result.Path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete))
+                using (BinaryReader reader = new BinaryReader(file))
+                    result.InvalidLibrary = !IsLibrary(reader);
+                FileVersionInfo version = FileVersionInfo.GetVersionInfo(result.Path);
+                result.Company = version.CompanyName ?? "";
+                result.Product = version.ProductName ?? "";
+                result.Description = version.FileDescription ?? "";
+            }
+            catch (FileNotFoundException)
+            {
+                result.Missing = true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                result.Missing = true;
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is ArgumentException ||
+                    error is SecurityException || error is NotSupportedException || error is Win32Exception))
+                    throw;
+                result.Unreadable = true;
+            }
+            return result;
+        }
+
+        private static bool IsLibrary(BinaryReader reader)
+        {
+            Stream stream = reader.BaseStream;
+            if (stream.Length < 64 || reader.ReadUInt16() != 0x5a4d)
+                return false;
+            stream.Position = 0x3c;
+            int header = reader.ReadInt32();
+            if (header < 64 || header > stream.Length - 24)
+                return false;
+            stream.Position = header;
+            if (reader.ReadUInt32() != 0x4550)
+                return false;
+            stream.Position = header + 22L;
+            return (reader.ReadUInt16() & 0x2000) != 0;
+        }
+    }
+}

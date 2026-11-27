@@ -20,6 +20,7 @@ namespace RightLoom
         private static readonly Dictionary<string, Geometry> Icons = new Dictionary<string, Geometry>();
         private static readonly DropShadowEffect Shadow;
         private readonly Application app;
+        private readonly IRegistryGateway registry;
         internal string Mode
         {
             get; private set;
@@ -33,6 +34,8 @@ namespace RightLoom
         {
             AddIcon("overview", "M3,3 H10 V10 H3 Z M14,3 H21 V10 H14 Z M3,14 H10 V21 H3 Z M14,14 H21 V21 H14 Z");
             AddIcon("actions", "M13,2 L4,14 H11 L10,22 L21,9 H14 Z");
+            AddIcon("keys", "M2,5 H22 V19 H2 Z M4,7 V17 H20 V7 Z M6,9 H9 V11 H6 Z M11,9 H14 V11 H11 Z M16,9 H18 V11 H16 Z M7,13 H17 V15 H7 Z");
+            AddIcon("snapshot", "M3,5 H8 L10,3 H15 L17,5 H21 V20 H3 Z M5,8 V18 H19 V8 Z M9,10 H15 V16 H9 Z");
             AddIcon("history", "M11,3 H14 V11 L19,14 L17,17 L11,13 Z M3,5 H6 V19 H20 V22 H3 Z");
             Shadow = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.12 };
             Shadow.Freeze();
@@ -48,6 +51,7 @@ namespace RightLoom
         internal Look(Application app, string mode)
         {
             this.app = app;
+            registry = WindowsRegistryGateway.ForSession();
             using (Stream input = typeof(Look).Assembly.GetManifestResourceStream("RightLoom.Theme.xaml"))
                 app.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Load(input));
             Apply(mode);
@@ -67,7 +71,8 @@ namespace RightLoom
         internal void Apply(string mode)
         {
             Mode = mode;
-            IsDark = mode == "dark" || (mode == "system" && WindowsRegistryGateway.SystemIsDark());
+            RegistryData preference = mode == "system" ? registry.Read(false, WindowsRegistryGateway.Theme, "AppsUseLightTheme") : null;
+            IsDark = mode == "dark" || (preference != null && Object.Equals(preference.Decode(), 0));
             string[] colors = IsDark ? Dark : Light;
             for (int i = 0; i < Roles.Length; ++i)
             {
@@ -135,6 +140,24 @@ namespace RightLoom
             TextBlock block = new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap };
             block.SetResourceReference(TextBlock.ForegroundProperty, role);
             return block;
+        }
+
+        internal static Button ButtonFor(string text, Action click)
+        {
+            Button button = new Button { Content = text, Margin = new Thickness(0, 2, 5, 2) };
+            button.Click += delegate
+            {
+                click();
+            };
+            return button;
+        }
+
+        internal static Border Surface(UIElement child, string role, Thickness border)
+        {
+            Border frame = new Border { Child = child, BorderThickness = border };
+            frame.SetResourceReference(Border.BackgroundProperty, role);
+            frame.SetResourceReference(Border.BorderBrushProperty, "Line");
+            return frame;
         }
 
         public void Dispose()

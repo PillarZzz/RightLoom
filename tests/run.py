@@ -209,13 +209,15 @@ def run_private(executable, sandbox, shipped, environment, token):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--built", action="store_true", help="use the existing release executable")
-    parser.add_argument("--headless", action="store_true", help="run only release, registry and headless runner checks")
+    parser.add_argument("--headless", action="store_true", help="run release, registry, offscreen UI and headless runner checks")
+    parser.add_argument("--preview-dir", type=Path, help="retain the two offscreen workbench renders")
     options = parser.parse_args()
     released = build.BUILD / "RightLoom.exe" if options.built else build.compile_app()
     verify_release(released)
     with tempfile.TemporaryDirectory(prefix="rightloom-checks-") as directory:
         sandbox = Path(directory)
         shutil.copyfile(released, sandbox / released.name)
+        build.compile_exe(sandbox / "Fixture Vendor.dll", [TESTS / "fixtures/Vendor.cs"], None)
         harness = build.compile_exe(sandbox / "RightLoomChecks.exe", sorted(TESTS.glob("*.cs")),
                                     "RightLoom.Tests.TestHarness", references=[released])
         token = uuid.uuid4().hex
@@ -229,11 +231,23 @@ def main():
         try:
             transactions = subprocess.run([str(harness), str(sandbox), "transactions"], env=environment, cwd=sandbox,
                                           timeout=90)
+            # The process has released RegLoadAppKey. The next suite gets a fresh private hive.
+            (sandbox / "registry.hiv").unlink(missing_ok=True)
             headless = subprocess.run([str(harness), str(sandbox), "headless"], env=environment, cwd=sandbox,
                                       timeout=90)
+            menus = subprocess.run([str(harness), str(sandbox), "menus"], env=environment, cwd=sandbox,
+                                   timeout=90)
+            if transactions.returncode or headless.returncode or menus.returncode:
+                raise SystemExit(f"Acceptance failed (transactions={transactions.returncode}, "
+                                 f"headless={headless.returncode}, menus={menus.returncode}).")
+            if options.preview_dir:
+                options.preview_dir.mkdir(parents=True, exist_ok=True)
+                for theme in ("light", "dark"):
+                    image = sandbox / f"workbench-{theme}.png"
+                    shutil.copyfile(image, options.preview_dir / image.name)
             result = 0 if options.headless else run_private(harness, sandbox, released, environment, token)
-            if result or transactions.returncode or headless.returncode:
-                raise SystemExit(f"Acceptance failed (transactions={transactions.returncode}, headless={headless.returncode}, runner={result:#x}).")
+            if result:
+                raise SystemExit(f"Private runner acceptance failed ({result:#x}).")
         finally:
             log = sandbox / "checks.log"
             if log.is_file():

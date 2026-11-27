@@ -44,6 +44,16 @@ namespace RightLoom.Tests
                 }
                 else if (args[1] == "headless")
                     HeadlessRunnerChecks.Run();
+                else if (args[1] == "menus")
+                {
+                    using (PrivateRegistry registry = new PrivateRegistry(Sandbox))
+                    {
+                        MenuFixture fixture = new MenuFixture();
+                        ScannerChecks.Run(fixture);
+                        new OverrideChecks(fixture).Run();
+                        WorkbenchChecks.Run(fixture);
+                    }
+                }
                 else if (args[1] == "sender")
                 {
                     HeadlessRunnerChecks.Sender(args[2], args[3]);
@@ -56,7 +66,10 @@ namespace RightLoom.Tests
                     return 0;
                 }
                 else if (args[1] == "runner")
+                {
                     RunnerChecks.Run();
+                    WorkbenchChecks.CheckKeyboardFocus();
+                }
                 else
                     return 2;
                 Log(passed + " checks passed (" + args[1] + ").");

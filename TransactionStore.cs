@@ -106,43 +106,83 @@ namespace RightLoom
         {
             return Locked(delegate (List<Transaction> history)
             {
-                Transaction tx = new Transaction
-                {
-                    TransactionId = Guid.NewGuid().ToString("N"),
-                    TimestampUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-                    State = "applying",
-                    Summary = summary,
-                    RegistryOps = new List<RegistryOp>()
-                };
-                history.Add(tx);
-                try
-                {
-                    foreach (RegistryOp request in requests)
-                    {
-                        RegistryOp op = Snapshot(request);
-                        tx.RegistryOps.Add(op);
-                        tx.Remaining = tx.RegistryOps.Count;
-                        AtomicJson.Save(file, history);
-                        VerifiedWrite(op, op.NewData);
-                    }
-                    tx.State = "active";
-                    AtomicJson.Save(file, history);
-                    return tx.TransactionId;
-                }
-                catch
-                {
-                    // Reload the last durable intent. A failed journal save must
-                    // never cause an operation that was not prepared to be undone.
-                    List<Transaction> durable = AtomicJson.Read<List<Transaction>>(file);
-                    int index = durable.FindIndex(delegate (Transaction t)
-                    {
-                        return t.TransactionId == tx.TransactionId;
-                    });
-                    if (index >= 0)
-                        Reverse(durable, index);
-                    throw;
-                }
+                return ApplyLocked(history, summary, requests);
             });
+        }
+
+        internal string SetOverride(string summary, string path, string name, RegistryData desired,
+            string[] unmanagedCleanup = null)
+        {
+            return Locked(delegate (List<Transaction> history)
+            {
+                RegistryData current = registry.Read(false, path, name);
+                List<RegistryOp> previous = history.Where(t => t.State == "active")
+                    .SelectMany(t => t.RegistryOps).ToList();
+                List<string> prune = new List<string>();
+                if (desired == null && current != null)
+                {
+                    RegistryOp prior = previous.LastOrDefault(op => Same(op.Path, path) && Same(op.Name, name));
+                    bool ownedValue = prior != null && RegistryData.Equal(current, prior.NewData);
+                    if (unmanagedCleanup != null && ownedValue)
+                        desired = prior.UndoData;
+                    if (desired == null)
+                    {
+                        prune.AddRange(previous.SelectMany(op => op.CleanupKeys)
+                            .Where(p => Same(p, path) || path.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)));
+                        if (unmanagedCleanup != null && !ownedValue)
+                            prune.AddRange(unmanagedCleanup);
+                    }
+                }
+                if (RegistryData.Equal(current, desired))
+                    return null;
+                RegistryOp change = RegistryOp.Change(path, name, desired);
+                return ApplyLocked(history, summary, new[] { change },
+                    prune.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Length));
+            });
+        }
+
+        private string ApplyLocked(List<Transaction> history, string summary, IEnumerable<RegistryOp> requests,
+            IEnumerable<string> pruneAfterWrite = null)
+        {
+            Transaction tx = new Transaction
+            {
+                TransactionId = Guid.NewGuid().ToString("N"),
+                TimestampUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                State = "applying",
+                Summary = summary,
+                RegistryOps = new List<RegistryOp>()
+            };
+            history.Add(tx);
+            try
+            {
+                foreach (RegistryOp request in requests)
+                {
+                    RegistryOp op = Snapshot(request);
+                    tx.RegistryOps.Add(op);
+                    tx.Remaining = tx.RegistryOps.Count;
+                    AtomicJson.Save(file, history);
+                    VerifiedWrite(op, op.NewData);
+                }
+                if (pruneAfterWrite != null)
+                    foreach (string path in pruneAfterWrite)
+                        registry.RemoveIfEmpty(path);
+                tx.State = "active";
+                AtomicJson.Save(file, history);
+                return tx.TransactionId;
+            }
+            catch
+            {
+                // Reload the last durable intent. A failed journal save must
+                // never cause an operation that was not prepared to be undone.
+                List<Transaction> durable = AtomicJson.Read<List<Transaction>>(file);
+                int index = durable.FindIndex(delegate (Transaction t)
+                {
+                    return t.TransactionId == tx.TransactionId;
+                });
+                if (index >= 0)
+                    Reverse(durable, index);
+                throw;
+            }
         }
 
         internal bool Undo(string transactionId)

@@ -88,9 +88,11 @@ def compile_exe(output, sources, main, windowed=False, references=()):
     runtime = framework()
     with tempfile.TemporaryDirectory(prefix="rightloom-build-") as temporary:
         temp = Path(temporary)
+        target = "library" if main is None else ("winexe" if windowed else "exe")
         args = ["/nologo", "/utf8output", "/codepage:65001", "/langversion:5", "/optimize+",
-                "/warnaserror+", "/platform:anycpu", "/target:" + ("winexe" if windowed else "exe"),
-                "/main:" + main, "/out:" + str(temp / output.name)]
+                "/warnaserror+", "/platform:anycpu", "/target:" + target, "/out:" + str(temp / output.name)]
+        if main is not None:
+            args.append("/main:" + main)
 
         if windowed:
             args.extend(("/resource:" + str(HERE / "Theme.xaml") + ",RightLoom.Theme.xaml",

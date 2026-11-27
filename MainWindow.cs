@@ -1,6 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -9,190 +9,347 @@ namespace RightLoom
 {
     internal sealed class MainWindow : Window
     {
-        private static readonly string[] Titles = { "工作台", "快捷动作", "操作历史" };
-        private static readonly string[] Symbols = { "overview", "actions", "history" };
         private readonly Look look;
         private readonly Settings settings;
         private readonly TransactionStore store;
+        private readonly Action notifyShell;
         private readonly LegacyMigration legacy;
-        private readonly StackPanel workspace = new StackPanel { Margin = new Thickness(38) };
-        private readonly List<Button> links = new List<Button>();
+        private readonly RegistryScanner scanner;
+        private readonly OverrideEngine overrides;
+        private readonly ClassicMenuService classic;
+        private readonly SidebarView sidebar;
+        private readonly CleanerView cleaner;
+        private readonly DetailPane detail;
+        private readonly Grid pages = new Grid();
+        private readonly ContentControl other = new ContentControl();
+        private readonly TextBox search = new TextBox();
+        private readonly Button classicButton;
+        private readonly Button themeButton;
+        private readonly TextBlock status = Look.Text("", 12, "Quiet");
+        private MenuIndex index = new MenuIndex();
         private int page;
+        private bool scanning;
+        private bool classicEnabled;
+        private bool closed;
 
-        internal MainWindow(Look look, Settings settings)
+        internal MainWindow(Look look, Settings settings) : this(look, settings, NativeMethods.NotifyShell)
+        {
+        }
+
+        internal MainWindow(Look look, Settings settings, Action notifyShell)
         {
             this.look = look;
             this.settings = settings;
-            WindowsRegistryGateway gateway = WindowsRegistryGateway.ForSession();
-            store = new TransactionStore(gateway, AppPaths.Data);
+            this.notifyShell = notifyShell;
+            IRegistryGateway registry = WindowsRegistryGateway.ForSession();
+            store = new TransactionStore(registry, AppPaths.Data);
             store.Recover();
-            legacy = new LegacyMigration(gateway, AppPaths.LocalData, Assembly.GetExecutingAssembly().Location);
+            scanner = new RegistryScanner(registry);
+            overrides = new OverrideEngine(registry, store, notifyShell);
+            classic = new ClassicMenuService(registry, store, notifyShell);
+            legacy = new LegacyMigration(registry, AppPaths.LocalData, Assembly.GetExecutingAssembly().Location);
             Title = App.FullTitle;
-            Width = 930;
-            Height = 620;
-            MinWidth = 640;
-            MinHeight = 420;
+            Width = 1190;
+            Height = 760;
+            MinWidth = 880;
+            MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             look.Frame(this);
             Grid shell = new Grid();
-            shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(208) });
+            shell.SetResourceReference(Panel.BackgroundProperty, "Page");
+            shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(158) });
             shell.ColumnDefinitions.Add(new ColumnDefinition());
-            shell.Children.Add(Sidebar());
-            ScrollViewer scroll = new ScrollViewer { Content = workspace, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            Grid.SetColumn(scroll, 1);
-            shell.Children.Add(scroll);
             Content = shell;
-            Navigate(0);
-            PreviewKeyDown += delegate (object sender, KeyEventArgs e)
+            sidebar = new SidebarView(i => Execute(delegate { Navigate(i); }));
+            shell.Children.Add(sidebar);
+            DockPanel body = new DockPanel();
+            Grid.SetColumn(body, 1);
+            shell.Children.Add(body);
+            DockPanel header = new DockPanel { Margin = new Thickness(16, 9, 12, 9) };
+            classicButton = Look.ButtonFor("读取经典菜单状态…", delegate
             {
-                if (e.Key == Key.F5)
-                    Execute(delegate
-                    {
-                        Navigate(page);
-                    });
-                else if (e.Key == Key.Escape)
+                Execute(ToggleClassic);
+            });
+            classicButton.SetResourceReference(Control.TemplateProperty, "PillButton");
+            header.Children.Add(classicButton);
+            Button restart = Look.ButtonFor("重启资源管理器", delegate
+            {
+                Execute(RestartExplorer);
+            });
+            header.Children.Add(restart);
+            themeButton = Look.ButtonFor("", delegate
+            {
+                Execute(ChangeTheme);
+            });
+            ThemeLabel();
+            DockPanel.SetDock(themeButton, Dock.Right);
+            header.Children.Add(themeButton);
+            Button refresh = Look.ButtonFor("刷新", RefreshScan);
+            refresh.ToolTip = "刷新菜单（F5）";
+            DockPanel.SetDock(refresh, Dock.Right);
+            header.Children.Add(refresh);
+            search.VerticalContentAlignment = VerticalAlignment.Center;
+            search.Padding = new Thickness(8, 4, 8, 4);
+            search.SetResourceReference(TextBox.BackgroundProperty, "Page");
+            search.SetResourceReference(TextBox.ForegroundProperty, "Ink");
+            search.SetResourceReference(TextBox.BorderBrushProperty, "Line");
+            search.Margin = new Thickness(8, 2, 12, 2);
+            search.ToolTip = "搜索所有场景（Ctrl+K / Ctrl+F）";
+            System.Windows.Automation.AutomationProperties.SetName(search, "搜索所有场景");
+            Grid searchArea = new Grid();
+            searchArea.Children.Add(search);
+            TextBlock hint = Look.Text("搜索所有场景   Ctrl+K", 13, "Quiet");
+            hint.Margin = new Thickness(18, 0, 12, 0);
+            hint.VerticalAlignment = VerticalAlignment.Center;
+            hint.IsHitTestVisible = false;
+            searchArea.Children.Add(hint);
+            header.Children.Add(searchArea);
+            Border bar = Look.Surface(header, "Surface", new Thickness(0, 0, 0, 1));
+            DockPanel.SetDock(bar, Dock.Top);
+            body.Children.Add(bar);
+            status.Margin = new Thickness(18, 5, 0, 5);
+            DockPanel.SetDock(status, Dock.Bottom);
+            body.Children.Add(status);
+            body.Children.Add(pages);
+            Grid split = new Grid();
+            split.ColumnDefinitions.Add(new ColumnDefinition());
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(264) });
+            detail = new DetailPane((entry, action) => Execute(delegate { Act(entry, action); }),
+                delegate
                 {
-                    if (page != 0)
-                        Navigate(0);
-                    else
-                        Close();
-                }
-                else
-                    return;
-                e.Handled = true;
-            };
-        }
-
-        private FrameworkElement Sidebar()
-        {
-            DockPanel rail = new DockPanel { Margin = new Thickness(16, 30, 16, 18) };
-            StackPanel brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 34) };
-            brand.Children.Add(new Image { Source = (System.Windows.Media.ImageSource)FindResource("AppMark"), Width = 40, Height = 40 });
-            StackPanel wordmark = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
-            wordmark.Children.Add(Look.Text(App.DisplayName, 19, "Ink"));
-            wordmark.Children.Add(Look.Text(App.EnglishName, 12, "Quiet"));
-            brand.Children.Add(wordmark);
-            DockPanel.SetDock(brand, Dock.Top);
-            rail.Children.Add(brand);
-            string[] modes = { "system", "light", "dark" };
-            Button theme = new Button();
-            Action label = delegate
-            {
-                theme.Content = "外观 · " + (look.Mode == "system" ? "跟随系统" : look.Mode == "light" ? "浅色" : "深色");
-            };
-            label();
-            theme.Click += delegate
-            {
-                Execute(delegate
-                {
-                    settings.Theme = modes[(Array.IndexOf(modes, look.Mode) + 1) % modes.Length];
-                    settings.Save();
-                    look.Apply(settings.Theme);
-                    label();
+                    Execute(Migrate);
                 });
-            };
-            DockPanel.SetDock(theme, Dock.Bottom);
-            rail.Children.Add(theme);
-            StackPanel nav = new StackPanel();
-            for (int i = 0; i < Titles.Length; ++i)
+            cleaner = new CleanerView(detail.SelectEntry, entry => Execute(delegate { Act(entry, EntryAction.Toggle); }),
+                search.Clear);
+            split.Children.Add(cleaner);
+            Grid.SetColumn(detail, 1);
+            split.Children.Add(detail);
+            pages.Children.Add(split);
+            pages.Children.Add(other);
+            search.TextChanged += delegate
             {
-                int index = i;
-                StackPanel item = new StackPanel { Orientation = Orientation.Horizontal };
-                item.Children.Add(Look.Icon(Symbols[i]));
-                item.Children.Add(Look.Text(Titles[i], 14, "Ink"));
-                Button link = new Button { Content = item, Margin = new Thickness(0, 0, 0, 6), HorizontalContentAlignment = HorizontalAlignment.Left };
-                link.Click += delegate
-                {
-                    Execute(delegate
-                    {
-                        Navigate(index);
-                    });
-                };
-                nav.Children.Add(link);
-                links.Add(link);
-            }
-            rail.Children.Add(nav);
-            Border border = new Border { Child = rail, BorderThickness = new Thickness(0, 0, 1, 0) };
-            border.SetResourceReference(Border.BackgroundProperty, "Rail");
-            border.SetResourceReference(Border.BorderBrushProperty, "Line");
-            return border;
+                hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (page != 0)
+                    Navigate(0);
+                cleaner.Search(search.Text);
+            };
+            Navigate(0);
+            Loaded += delegate
+            {
+                RefreshScan();
+            };
+            Closed += delegate
+            {
+                closed = true;
+            };
+            PreviewKeyDown += Keys;
         }
 
-        internal void Navigate(int index)
+        private async void RefreshScan()
         {
-            page = index;
-            for (int i = 0; i < links.Count; ++i)
-                links[i].SetResourceReference(Button.BackgroundProperty, i == index ? "Selected" : "Rail");
-            workspace.Children.Clear();
-            TextBlock title = Look.Text(Titles[index], 32, "Ink");
-            title.FontWeight = FontWeights.SemiBold;
-            title.Margin = new Thickness(0, 0, 0, 24);
-            workspace.Children.Add(title);
-            StackPanel card = new StackPanel();
-            if (index == 0)
+            if (scanning || closed)
+                return;
+            scanning = true;
+            classicButton.IsEnabled = false;
+            pages.IsEnabled = false;
+            status.Text = "正在读取菜单…";
+            bool ready = false;
+            try
             {
-                card.Children.Add(Look.Text("复制路径菜单", 20, "Ink"));
-                bool available = legacy.Available();
-                Paragraph(card, available ? "检测到旧版菜单或迁移包。迁移后可一次复制多个文件的路径。" : "当前没有待迁移的旧版复制路径菜单。");
-                if (available)
-                    Command(card, "迁移菜单", delegate
-                    {
-                        if (ModalDialog.Ask(this, look, "迁移复制路径菜单", "将旧菜单的执行命令指向右枢。你可以在操作历史中撤销这次迁移。", true))
-                        {
-                            legacy.Migrate(store);
-                            NativeMethods.NotifyShell();
-                            Navigate(2);
-                        }
-                    });
+                MenuIndex next = await scanner.ScanAsync();
+                bool enabled = await Task.Run(new Func<bool>(classic.Enabled));
+                bool migration = await Task.Run(new Func<bool>(legacy.Available));
+                if (closed)
+                    return;
+                index = next;
+                cleaner.SetIndex(index);
+                detail.ShowLegacy(migration);
+                ClassicLabel(enabled);
+                ready = true;
+                status.Text = "已读取 " + index.Entries.Count + " 个注册项" +
+                    (index.Unreadable.Count == 0 ? "" : " · " + index.Unreadable.Count + " 处未能读取");
+                status.ToolTip = String.Join("\n", index.Unreadable);
             }
-            else if (index == 1)
+            catch (Exception error)
             {
-                card.Children.Add(Look.Text("内置动作", 20, "Ink"));
-                Paragraph(card, "复制完整路径、正斜杠路径、文件名、无后缀文件名或文件 SHA256。多选结果每行一项。");
-                Paragraph(card, "还可在所选目录打开 Windows Terminal，或使用自定义命令处理文件。");
+                status.Text = "读取失败 · " + error.Message;
+            }
+            finally
+            {
+                scanning = false;
+                pages.IsEnabled = true;
+                classicButton.IsEnabled = ready;
+            }
+        }
+
+        private void ClassicLabel(bool enabled)
+        {
+            classicEnabled = enabled;
+            classicButton.Content = enabled ? "●  经典菜单已启用" : "○  启用经典菜单";
+        }
+
+        private void ToggleClassic()
+        {
+            classic.SetEnabled(!classicEnabled);
+            ClassicLabel(classic.Enabled());
+            status.Text = "菜单设置已保存。重启资源管理器后生效。";
+        }
+
+        private void RestartExplorer()
+        {
+            classic.RestartExplorer(delegate
+            {
+                return ModalDialog.Ask(this, look, "重启资源管理器？",
+                    "桌面和任务栏会暂时消失。请先完成文件复制、移动等操作。", true);
+            });
+        }
+
+        private void Migrate()
+        {
+            if (ModalDialog.Ask(this, look, "升级复制路径菜单", "将旧菜单指向右枢的多选复制动作，可在操作历史中撤销。", true))
+            {
+                legacy.Migrate(store);
+                notifyShell();
+                RefreshScan();
+            }
+        }
+
+        private void Act(MenuEntry entry, EntryAction action)
+        {
+            if (scanning)
+                return;
+            switch (action)
+            {
+                case EntryAction.CopyPath:
+                    NativeMethods.CopyText(entry.RegistryPath);
+                    status.Text = "已复制注册表路径";
+                    return;
+                case EntryAction.Caption:
+                    string caption = ModalDialog.EditCaption(this, look, entry);
+                    if (caption == null)
+                        return;
+                    overrides.SetStaticCaption(entry, caption);
+                    break;
+                case EntryAction.Shift:
+                    overrides.SetStaticShiftOnly(entry, !entry.Shift);
+                    break;
+                case EntryAction.Toggle:
+                    if (entry.IsCom)
+                        overrides.SetComBlocked(entry, !entry.Blocked);
+                    else
+                        overrides.SetStaticHidden(entry, !entry.Hidden);
+                    break;
+            }
+            var related = index.Related(entry);
+            foreach (MenuEntry row in related)
+            {
+                if (row != entry && entry.IsCom)
+                {
+                    row.UserBlocked = entry.UserBlocked;
+                    row.MachineBlocked = entry.MachineBlocked;
+                    row.Changed();
+                }
+                detail.RefreshEntry(row);
+            }
+            cleaner.UpdateRows(related);
+            status.Text = "已更新 · " + entry.Title;
+        }
+
+        internal void Navigate(int target)
+        {
+            page = target;
+            sidebar.SelectPage(page);
+            pages.Children[0].Visibility = page == 0 ? Visibility.Visible : Visibility.Collapsed;
+            other.Visibility = page == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (page == 0)
+            {
+                detail.SelectEntry(cleaner.Selected);
+                return;
+            }
+            StackPanel panel = new StackPanel { Margin = new Thickness(28) };
+            TextBlock title = Look.Text(SidebarView.Titles[page], 28, "Ink");
+            title.Margin = new Thickness(0, 0, 0, 18);
+            panel.Children.Add(title);
+            if (page == 4)
+            {
+                var history = store.History();
+                history.Reverse();
+                if (history.Count == 0)
+                    panel.Children.Add(Look.Text("暂无操作记录", 15, "Quiet"));
+                foreach (Transaction tx in history)
+                {
+                    StackPanel record = new StackPanel();
+                    record.Children.Add(Look.Text(tx.Summary, 16, "Ink"));
+                    record.Children.Add(Look.Text(DateTime.Parse(tx.TimestampUtc).ToLocalTime().ToString("g") +
+                        (tx.State == "active" ? "  ·  已生效" : "  ·  已撤销"), 13, "Quiet"));
+                    if (tx.State == "active")
+                    {
+                        Button undo = Look.ButtonFor("撤销此操作", delegate
+                        {
+                            Execute(delegate
+                            {
+                                Undo(tx);
+                            });
+                        });
+                        undo.HorizontalAlignment = HorizontalAlignment.Left;
+                        record.Children.Add(undo);
+                    }
+                    Grid card = Look.ElevatedCard(record);
+                    card.Margin = new Thickness(0, 0, 0, 8);
+                    panel.Children.Add(card);
+                }
             }
             else
             {
-                List<Transaction> records = store.History();
-                if (records.Count == 0)
-                    card.Children.Add(Look.Text("暂无操作记录", 18, "Quiet"));
-                records.Reverse();
-                foreach (Transaction record in records)
-                {
-                    card.Children.Add(Look.Text(record.Summary, 17, "Ink"));
-                    Paragraph(card, DateTime.Parse(record.TimestampUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") +
-                        (record.State == "active" ? "  ·  已生效" : "  ·  已撤销"));
-                    if (record.State == "active")
-                        Command(card, "撤销此操作", delegate
-                        {
-                            if (ModalDialog.Ask(this, look, "撤销操作", record.Summary, true))
-                            {
-                                store.Undo(record.TransactionId);
-                                NativeMethods.NotifyShell();
-                                Navigate(2);
-                            }
-                        });
-                }
+                string[] descriptions = { "", "快捷键分布与冲突检查将在第三阶段开放。",
+                    "内置动作与自定义命令将在第三阶段开放。", "菜单快照与变更对比将在第四阶段开放。" };
+                panel.Children.Add(Look.ElevatedCard(Look.Text(descriptions[page], 16, "Quiet")));
             }
-            workspace.Children.Add(Look.ElevatedCard(card));
+            other.Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }
 
-        private static void Paragraph(Panel panel, string text)
+        private void Undo(Transaction tx)
         {
-            TextBlock block = Look.Text(text, 14, "Quiet");
-            block.Margin = new Thickness(0, 10, 0, 8);
-            panel.Children.Add(block);
-        }
-
-        private void Command(Panel panel, string title, Action action)
-        {
-            Button button = new Button { Content = title, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 12) };
-            button.SetResourceReference(Button.BackgroundProperty, "Selected");
-            button.Click += delegate
+            if (ModalDialog.Ask(this, look, "撤销这次操作？", tx.Summary, true))
             {
-                Execute(action);
-            };
-            panel.Children.Add(button);
+                store.Undo(tx.TransactionId);
+                notifyShell();
+                Navigate(page);
+                RefreshScan();
+            }
+        }
+
+        private void ChangeTheme()
+        {
+            settings.Theme = look.Mode == "system" ? "light" : look.Mode == "light" ? "dark" : "system";
+            settings.Save();
+            look.Apply(settings.Theme);
+            ThemeLabel();
+        }
+
+        private void ThemeLabel()
+        {
+            themeButton.Content = look.Mode == "system" ? "跟随系统" : look.Mode == "light" ? "浅色" : "深色";
+            themeButton.ToolTip = "切换外观";
+        }
+
+        private void Keys(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.F5)
+                RefreshScan();
+            else if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.K || e.Key == Key.F))
+            {
+                Navigate(0);
+                search.Focus();
+                search.SelectAll();
+            }
+            else if (e.Key == Key.Escape && search.Text.Length > 0)
+                search.Clear();
+            else if (e.Key == Key.Escape && page != 0)
+                Navigate(0);
+            else
+                return;
+            e.Handled = true;
         }
 
         private void Execute(Action action)

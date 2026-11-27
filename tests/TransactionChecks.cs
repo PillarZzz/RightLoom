@@ -11,6 +11,7 @@ namespace RightLoom.Tests
         private const string Verb = @"Classes\*\shell\Fixture";
         private static WindowsRegistryGateway gateway;
         private static TransactionStore store;
+        private static TransactionStore seed;
 
         internal static void Run()
         {
@@ -19,27 +20,28 @@ namespace RightLoom.Tests
             TestHarness.Require(gateway.HkcuRootPrefix == prefix + @"\User" && gateway.HklmRootPrefix == prefix + @"\Machine",
                 "both registry views are rooted under the disposable HKCU fixture");
             store = new TransactionStore(gateway, AppPaths.Data);
-            using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
+            seed = new TransactionStore(gateway, Path.Combine(TestHarness.Sandbox, "transaction-seed"));
+            var machine = new WindowsRegistryGateway(gateway.HklmRootPrefix, gateway.HklmRootPrefix, RegistryHive.CurrentUser);
+            var machineSeed = new TransactionStore(machine, Path.Combine(TestHarness.Sandbox, "transaction-machine"));
+            try
             {
-                try
-                {
-                    using (RegistryKey machine = root.CreateSubKey(gateway.HklmRootPrefix + "\\" + Verb))
-                        machine.SetValue("name", "machine");
-                    TestHarness.Require(gateway.Read(true, Verb, "name").Scalar == "machine" &&
-                        !gateway.KeyExists(false, Verb), "64-bit machine and user views are independent");
-                    Types();
-                    Rollback();
-                    Faults();
-                    Migration();
-                    Paths();
-                }
-                finally
-                {
-                    root.DeleteSubKeyTree(prefix, false);
-                }
-                using (RegistryKey removed = root.OpenSubKey(prefix))
-                    TestHarness.Require(removed == null, "registry fixture is completely removed");
+                machineSeed.Apply("machine seed", new[] { Set(Verb, "name", "machine") });
+                TestHarness.Require(gateway.Read(true, Verb, "name").Scalar == "machine" &&
+                    !gateway.KeyExists(false, Verb), "64-bit machine and user views are independent");
+                Types();
+                Rollback();
+                Faults();
+                Migration();
+                Paths();
             }
+            finally
+            {
+                seed.UndoAll();
+                machineSeed.UndoAll();
+            }
+            TestHarness.Require(!gateway.KeyExists(true, Verb) && !gateway.KeyExists(false, Verb) &&
+                gateway.Read(false, @"Classes\Directory\shell\Owner", "external") == null,
+                "fixture values removed from both isolated registry views");
         }
 
         private static RegistryOp Set(string path, string name, string value)
@@ -62,7 +64,7 @@ namespace RightLoom.Tests
             List<RegistryOp> changes = new List<RegistryOp>();
             for (int i = 0; i < values.Length; ++i)
             {
-                gateway.Write(Verb, i.ToString(), values[i]);
+                seed.Apply("typed seed", new[] { RegistryOp.Change(Verb, i.ToString(), values[i]) });
                 changes.Add(Set(Verb, i.ToString(), "new"));
             }
             changes.Add(RegistryOp.Change(Verb, "0", null));
@@ -91,11 +93,10 @@ namespace RightLoom.Tests
                 gateway.Read(false, branch, "own") == null, "undoing an older transaction preserves later writes");
             TestHarness.Require(store.Undo(second) && !gateway.KeyExists(false, @"Classes\Directory"),
                 "final undo removes only originally missing ancestors");
-            gateway.Write(Verb, "empty-parent", RegistryData.From(RegistryValueKind.String, ""));
-            gateway.Write(Verb, "empty-parent", null);
+            seed.Apply("empty parent", new[] { Set(Verb, "empty-parent", ""), RegistryOp.Change(Verb, "empty-parent", null) });
             store.Apply("blocked", new[] { Set(WindowsRegistryGateway.Blocked, "{fixture}", "blocked"), Set(branch, "x", "1") });
             store.Apply("child", new[] { Set(branch, "x", "2"), Set(Verb + @"\command", "", "test") });
-            gateway.Write(branch, "external", RegistryData.From(RegistryValueKind.DWord, 42));
+            seed.Apply("external writer", new[] { RegistryOp.Set(branch, "external", 42, RegistryValueKind.DWord) });
             store.UndoAll();
             TestHarness.Require(gateway.KeyExists(false, Verb) && !gateway.KeyExists(false, Verb + @"\command") &&
                 !gateway.KeyExists(false, WindowsRegistryGateway.Blocked) && gateway.Read(false, branch, "x") == null &&
@@ -108,6 +109,14 @@ namespace RightLoom.Tests
             internal bool Distort;
             internal bool FailRestore;
             internal bool Observed;
+            public string[] ValueNames(bool machine, string path)
+            {
+                return gateway.ValueNames(machine, path);
+            }
+            public string[] SubKeys(bool machine, string path)
+            {
+                return gateway.SubKeys(machine, path);
+            }
             public bool KeyExists(bool machine, string path)
             {
                 return gateway.KeyExists(machine, path);
@@ -178,8 +187,8 @@ namespace RightLoom.Tests
             string verb = LegacyMigration.Verbs[0];
             TestHarness.Require(!migration.Available(), "clean system has no migration");
             RegistryData old = RegistryData.From(RegistryValueKind.ExpandString, @"%LOCALAPPDATA%\旧工具 ""%1""");
-            gateway.Write(verb + @"\command", "", old);
-            gateway.Write(verb, "MultiSelectModel", RegistryData.From(RegistryValueKind.String, "Single"));
+            seed.Apply("legacy fixtures", new[] { RegistryOp.Change(verb + @"\command", "", old),
+                Set(verb, "MultiSelectModel", "Single") });
             TestHarness.Require(migration.Available(), "legacy file verb detected without transfer package");
             Directory.CreateDirectory(Path.Combine(AppPaths.LocalData, "CopyPathNoQuotes.Transfer"));
             string id = migration.Migrate(store);

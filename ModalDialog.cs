@@ -7,7 +7,7 @@ namespace RightLoom
 {
     internal sealed class ModalDialog : Window
     {
-        private ModalDialog(Window owner, Look look, string title, string message, bool confirm,
+        internal ModalDialog(Window owner, Look look, string title, string message, bool confirm,
             UIElement fields = null, Func<bool> validate = null)
         {
             Owner = owner;
@@ -83,7 +83,7 @@ namespace RightLoom
             return ShowShaded(owner, dialog) ? caption : null;
         }
 
-        private static TextBox Field(Panel panel, string label, string value)
+        internal static TextBox Field(Panel panel, string label, string value)
         {
             panel.Children.Add(Look.Text(label, 13, "Quiet"));
             TextBox box = new TextBox { Text = value, Margin = new Thickness(0, 4, 0, 10), Padding = new Thickness(6) };
@@ -93,7 +93,7 @@ namespace RightLoom
             return box;
         }
 
-        private static bool ShowShaded(Window owner, ModalDialog dialog)
+        internal static bool ShowShaded(Window owner, ModalDialog dialog)
         {
             Grid shell = owner.Content as Grid;
             Border shade = new Border { Background = new SolidColorBrush(Color.FromArgb(65, 0, 0, 0)) };

@@ -55,7 +55,9 @@ namespace RightLoom
                 case "copy-sha256":
                     break;
                 default:
-                    return 2;
+                    ActionDefinition custom = new ActionCatalog(AppPaths.Data).Load()
+                        .FirstOrDefault(a => a.Id == action && a.Enabled);
+                    return custom == null ? 2 : Launch("custom-cmd", custom.Template, path);
             }
 
             Action<IEnumerable<string>> copy = delegate (IEnumerable<string> paths)

@@ -49,6 +49,17 @@ namespace RightLoom
                 return changes.MoveNext();
         }
 
+        internal MenuScene CatalogScopes()
+        {
+            MenuScene scopes = 0;
+            for (int i = 0; i < Verbs.Length; ++i)
+                if (registry.KeyExists(false, Verbs[i]))
+                    scopes |= SceneMap.Values[i];
+            if (scopes == 0 && (Directory.Exists(transfer) || File.Exists(transfer)))
+                scopes = MenuScene.AllFiles | MenuScene.Folders;
+            return scopes;
+        }
+
         internal string Migrate(TransactionStore store)
         {
             return store.Apply("迁移旧版复制路径菜单", Changes());

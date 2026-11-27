@@ -210,7 +210,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--built", action="store_true", help="use the existing release executable")
     parser.add_argument("--headless", action="store_true", help="run release, registry, offscreen UI and headless runner checks")
-    parser.add_argument("--preview-dir", type=Path, help="retain the two offscreen workbench renders")
+    parser.add_argument("--preview-dir", type=Path, help="retain the six offscreen workbench renders")
     options = parser.parse_args()
     released = build.BUILD / "RightLoom.exe" if options.built else build.compile_app()
     verify_release(released)
@@ -235,6 +235,8 @@ def main():
             (sandbox / "registry.hiv").unlink(missing_ok=True)
             headless = subprocess.run([str(harness), str(sandbox), "headless"], env=environment, cwd=sandbox,
                                       timeout=90)
+            subprocess.run([str(harness), str(sandbox), "probes"], env=environment, cwd=sandbox,
+                           timeout=60, check=True)
             menus = subprocess.run([str(harness), str(sandbox), "menus"], env=environment, cwd=sandbox,
                                    timeout=90)
             if transactions.returncode or headless.returncode or menus.returncode:
@@ -242,9 +244,12 @@ def main():
                                  f"headless={headless.returncode}, menus={menus.returncode}).")
             if options.preview_dir:
                 options.preview_dir.mkdir(parents=True, exist_ok=True)
-                for theme in ("light", "dark"):
-                    image = sandbox / f"workbench-{theme}.png"
-                    shutil.copyfile(image, options.preview_dir / image.name)
+                for view in ("workbench", "hotkeys", "actions"):
+                    for theme in ("light", "dark"):
+                        image = sandbox / f"{view}-{theme}.png"
+                        if struct.unpack(">II", image.read_bytes()[16:24]) != (1160, 720):
+                            raise ValueError(f"Invalid preview size: {image.name}")
+                        shutil.copyfile(image, options.preview_dir / image.name)
             result = 0 if options.headless else run_private(harness, sandbox, released, environment, token)
             if result:
                 raise SystemExit(f"Private runner acceptance failed ({result:#x}).")

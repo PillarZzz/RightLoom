@@ -44,6 +44,10 @@ namespace RightLoom.Tests
                 }
                 else if (args[1] == "headless")
                     HeadlessRunnerChecks.Run();
+                else if (args[1] == "probes")
+                    ProbeChecks.Run();
+                else if (args[1] == "sleep")
+                    System.Threading.Thread.Sleep(20000);
                 else if (args[1] == "menus")
                 {
                     using (PrivateRegistry registry = new PrivateRegistry(Sandbox))
@@ -51,6 +55,8 @@ namespace RightLoom.Tests
                         MenuFixture fixture = new MenuFixture();
                         ScannerChecks.Run(fixture);
                         new OverrideChecks(fixture).Run();
+                        HotkeyChecks.Run(fixture);
+                        ActionsChecks.Run(fixture);
                         WorkbenchChecks.Run(fixture);
                     }
                 }

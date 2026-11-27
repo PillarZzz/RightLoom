@@ -1,0 +1,142 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace RightLoom
+{
+    internal sealed class ProbeOutcome
+    {
+        internal readonly ProbeResult Result;
+        internal readonly string Message;
+        internal bool Live { get { return Result != null; } }
+
+        internal ProbeOutcome(ProbeResult result, string message)
+        {
+            Result = result;
+            Message = message;
+        }
+
+        internal static ProbeOutcome Fallback(string reason)
+        {
+            return new ProbeOutcome(null, "仅注册表分析 · " + reason);
+        }
+    }
+
+    internal sealed class ProbeClient
+    {
+        private readonly string executable;
+        private readonly Dictionary<MenuScene, Task<ProbeOutcome>> pending = new Dictionary<MenuScene, Task<ProbeOutcome>>();
+
+        internal ProbeClient(string executable)
+        {
+            this.executable = executable;
+        }
+
+        internal Task<ProbeOutcome> ReadAsync(MenuScene scene)
+        {
+            lock (pending)
+            {
+                Task<ProbeOutcome> task;
+                if (!pending.TryGetValue(scene, out task) || task.IsCompleted)
+                {
+                    task = Task.Run(() => Read(scene));
+                    pending[scene] = task;
+                }
+                return task;
+            }
+        }
+
+        internal ProbeOutcome Read(MenuScene scene)
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "RightLoom-" + Guid.NewGuid().ToString("N"));
+            string target = Path.Combine(temp, scene == MenuScene.AllFiles ? "sample.txt" : "sample");
+            string output = Path.Combine(temp, "menu.json");
+            try
+            {
+                Directory.CreateDirectory(temp);
+                if (scene == MenuScene.AllFiles)
+                    File.WriteAllBytes(target, new byte[0]);
+                else
+                    Directory.CreateDirectory(target);
+                string arguments = "--probe " + scene + " " + ActionRunner.Quote(target) + " --out " + ActionRunner.Quote(output);
+                return Run(new ProcessStartInfo(executable, arguments), output, 3000);
+            }
+            catch (Exception error)
+            {
+                return ProbeOutcome.Fallback(error.Message);
+            }
+            finally
+            {
+                Cleanup(temp, target, output);
+            }
+        }
+
+        private static void Cleanup(string temp, string target, string output)
+        {
+            for (int attempt = 0; attempt < 3 && Directory.Exists(temp); ++attempt)
+            {
+                try
+                {
+                    File.Delete(output);
+                    // A killed writer can leave an atomic JSON staging file.
+                    foreach (string pendingFile in Directory.GetFiles(temp, "menu.json.*.tmp"))
+                        File.Delete(pendingFile);
+                    if (Directory.Exists(target))
+                        Directory.Delete(target);
+                    else
+                        File.Delete(target);
+                    Directory.Delete(temp);
+                    return;
+                }
+                catch (IOException)
+                {
+                    Thread.Sleep(20);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return;
+                }
+            }
+        }
+
+        internal static ProbeOutcome Run(ProcessStartInfo start, string output, int timeout)
+        {
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+            try
+            {
+                using (Process child = Process.Start(start))
+                {
+                    if (!child.WaitForExit(timeout))
+                    {
+                        try
+                        {
+                            child.Kill();
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // The child exited between the deadline and Kill.
+                        }
+                        child.WaitForExit(300);
+                        return ProbeOutcome.Fallback("探测超时");
+                    }
+                    if (!File.Exists(output) || new FileInfo(output).Length > 4 * 1024 * 1024)
+                        return ProbeOutcome.Fallback("探针未返回菜单");
+                    ProbeResult result = AtomicJson.Read<ProbeResult>(output);
+                    if (result == null || child.ExitCode != 0 || result.Error != null || result.Items == null ||
+                        result.Items.Count == 0 || result.Items.Any(i => i == null || i.RawText == null))
+                        return ProbeOutcome.Fallback(result == null || result.Error == null ? "此场景未返回菜单" : result.Error);
+                    return new ProbeOutcome(result, "已融合真实菜单 · " + result.Items.Count + " 项");
+                }
+            }
+            catch (Exception error)
+            {
+                return ProbeOutcome.Fallback(error.Message);
+            }
+        }
+    }
+}

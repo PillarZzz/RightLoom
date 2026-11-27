@@ -36,6 +36,7 @@ namespace RightLoom
                 label.Children.Add(Look.Icon(Icons[i]));
                 label.Children.Add(Look.Text(Titles[i], 14, "Ink"));
                 button.Content = label;
+                System.Windows.Automation.AutomationProperties.SetName(button, Titles[i]);
                 button.HorizontalContentAlignment = HorizontalAlignment.Left;
                 button.Margin = new Thickness(0, 0, 0, 6);
                 links[i] = button;

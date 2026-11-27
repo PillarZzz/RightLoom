@@ -13,9 +13,12 @@ namespace RightLoom
 {
     internal sealed class Look : IDisposable
     {
-        private static readonly string[] Roles = { "Page", "Rail", "Surface", "Ink", "Quiet", "Line", "Accent", "Selected", "Danger", "Success" };
-        private static readonly string[] Light = { "#F5F7F5", "#EAF0EC", "#FFFFFF", "#162D28", "#52665D", "#CDD8D1", "#22634C", "#D3E8D8", "#A83432", "#276748" };
-        private static readonly string[] Dark = { "#16221F", "#11201C", "#20312B", "#E9F3EB", "#AEC1B5", "#40564A", "#A4DAB2", "#304C3D", "#FFAAA5", "#98DEB2" };
+        private static readonly string[] Roles = { "Page", "Rail", "Surface", "Ink", "Quiet", "Line", "Accent", "Selected",
+            "Danger", "Success", "ConflictSurface", "SelectedConflict", "UniqueSurface" };
+        private static readonly string[] Light = { "#F5F7F5", "#EAF0EC", "#FFFFFF", "#162D28", "#52665D", "#CDD8D1",
+            "#22634C", "#D3E8D8", "#A83432", "#276748", "#FCEDEB", "#F7D6D0", "#E9F3EC" };
+        private static readonly string[] Dark = { "#16221F", "#11201C", "#20312B", "#E9F3EB", "#AEC1B5", "#40564A",
+            "#A4DAB2", "#304C3D", "#FFAAA5", "#98DEB2", "#452C2C", "#593332", "#263C31" };
         private static readonly Dictionary<string, SolidColorBrush> BrushesByColor = new Dictionary<string, SolidColorBrush>();
         private static readonly Dictionary<string, Geometry> Icons = new Dictionary<string, Geometry>();
         private static readonly DropShadowEffect Shadow;

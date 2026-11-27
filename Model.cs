@@ -135,6 +135,8 @@ namespace RightLoom
 
     internal sealed class Transaction
     {
+        public string ActionId { get; set; }
+        public ActionDefinition PriorAction { get; set; }
         public string TransactionId
         {
             get; set;

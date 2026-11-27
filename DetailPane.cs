@@ -59,7 +59,7 @@ namespace RightLoom
             }
             StackPanel legacy = new StackPanel();
             legacy.Children.Add(Look.Text("发现旧版复制路径菜单", 15, "Ink"));
-            legacy.Children.Add(Look.Text("升级后可一次复制多个路径。", 13, "Quiet"));
+            legacy.Children.Add(Look.Text("升级后支持多选复制。", 13, "Quiet"));
             legacy.Children.Add(Look.ButtonFor("升级复制路径菜单", migrate));
             banner = Look.ElevatedCard(legacy);
             banner.Margin = new Thickness(0, 10, 0, 0);

@@ -27,14 +27,16 @@ namespace RightLoom
             try
             {
                 if (args.Length == 0)
-                    return Desktop();
+                {
+                    using (PrivateUserHive isolation = PrivateUserHive.ForTestSession())
+                        return Desktop();
+                }
                 switch (args[0])
                 {
                     case "--run":
                         return ActionRunner.Run(args);
                     case "--probe":
-                        Console.WriteLine("{\"status\":\"reserved\",\"items\":[]}");
-                        return 0;
+                        return MenuProbe.Run(args);
                     case "--preview":
                         return 0;
                     default:

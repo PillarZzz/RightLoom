@@ -30,7 +30,7 @@ namespace RightLoom.Tests
             {
                 MainWindow window = new MainWindow(look, new Settings(), delegate
                 {
-                });
+                }, scene => System.Threading.Tasks.Task.FromResult(HotkeyChecks.Preview()));
                 FrameworkElement root = (FrameworkElement)window.Content;
                 window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
                 Layout(root);
@@ -112,6 +112,7 @@ namespace RightLoom.Tests
                 Click(Elements<Button>(root).Single(b => Object.Equals(b.Content, "浅色")));
                 Render(root, "dark");
                 TestHarness.Require(look.IsDark, "shipping workbench renders both themes offscreen");
+                ActionsChecks.Preview(window, fixture);
                 window.Close();
             }
         }
@@ -156,14 +157,14 @@ namespace RightLoom.Tests
             }
         }
 
-        private static void Click(Button button)
+        internal static void Click(Button button)
         {
             if (!button.IsEnabled)
                 throw new InvalidOperationException("Unexpected disabled control: " + button.Content);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
         }
 
-        private static void Layout(FrameworkElement root)
+        internal static void Layout(FrameworkElement root)
         {
             root.Measure(new Size(1160, 720));
             root.Arrange(new Rect(0, 0, 1160, 720));
@@ -189,7 +190,7 @@ namespace RightLoom.Tests
             }
         }
 
-        private static IEnumerable<T> Elements<T>(DependencyObject parent) where T : DependencyObject
+        internal static IEnumerable<T> Elements<T>(DependencyObject parent) where T : DependencyObject
         {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); ++i)
             {
@@ -201,14 +202,14 @@ namespace RightLoom.Tests
             }
         }
 
-        private static void Render(FrameworkElement root, string theme)
+        internal static void Render(FrameworkElement root, string theme, string page = "workbench")
         {
             Layout(root);
             RenderTargetBitmap image = new RenderTargetBitmap(1160, 720, 96, 96, PixelFormats.Pbgra32);
             image.Render(root);
             PngBitmapEncoder encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(image));
-            using (FileStream output = File.Create(Path.Combine(TestHarness.Sandbox, "workbench-" + theme + ".png")))
+            using (FileStream output = File.Create(Path.Combine(TestHarness.Sandbox, page + "-" + theme + ".png")))
                 encoder.Save(output);
         }
     }

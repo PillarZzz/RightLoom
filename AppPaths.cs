@@ -55,7 +55,10 @@ namespace RightLoom
         {
             try
             {
-                return Serializer().Deserialize<T>(File.ReadAllText(file, Encoding.UTF8));
+                using (FileStream stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                    return Serializer().Deserialize<T>(reader.ReadToEnd());
             }
             catch (FileNotFoundException)
             {

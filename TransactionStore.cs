@@ -12,10 +12,12 @@ namespace RightLoom
         private readonly IRegistryGateway registry;
         private readonly string file;
         private readonly string mutexName;
+        private readonly ActionCatalog catalog;
 
         internal TransactionStore(IRegistryGateway registry, string directory)
         {
             this.registry = registry;
+            catalog = new ActionCatalog(directory);
             file = Path.Combine(directory, "transactions.json");
             mutexName = @"Local\RightLoom.Tx." + AppPaths.Sid;
         }
@@ -141,8 +143,32 @@ namespace RightLoom
             });
         }
 
+        internal string ChangeAction(string id, ActionDefinition next, Func<ActionDefinition, List<RegistryOp>> makeChanges)
+        {
+            return Locked(delegate (List<Transaction> history)
+            {
+                ActionDefinition old = catalog.Load().FirstOrDefault(a => a.Id == id);
+                if (old == null && next == null)
+                    return null;
+                List<RegistryOp> ops = makeChanges(old);
+                var prune = ops.Where(op => op.NewData == null).Select(op => op.Path)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Length).ToList();
+                // An edit supersedes the whole definition. Keep the registry ownership
+                // chain even for unchanged cells when an older edit is undone first.
+                foreach (RegistryOp prior in history.Where(t => t.State == "active" && t.ActionId == id)
+                    .SelectMany(t => t.RegistryOps))
+                {
+                    if (!ops.Any(op => Same(op.Path, prior.Path) && Same(op.Name, prior.Name)))
+                        ops.Add(RegistryOp.Change(prior.Path, prior.Name, registry.Read(false, prior.Path, prior.Name)));
+                }
+                return ApplyLocked(history, "动作库 · " + (next == null ? old.Title : next.Title), ops,
+                    prune, id, old, next);
+            });
+        }
+
         private string ApplyLocked(List<Transaction> history, string summary, IEnumerable<RegistryOp> requests,
-            IEnumerable<string> pruneAfterWrite = null)
+            IEnumerable<string> pruneAfterWrite = null, string actionId = null,
+            ActionDefinition old = null, ActionDefinition next = null)
         {
             Transaction tx = new Transaction
             {
@@ -150,6 +176,8 @@ namespace RightLoom
                 TimestampUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
                 State = "applying",
                 Summary = summary,
+                ActionId = actionId,
+                PriorAction = old,
                 RegistryOps = new List<RegistryOp>()
             };
             history.Add(tx);
@@ -166,6 +194,11 @@ namespace RightLoom
                 if (pruneAfterWrite != null)
                     foreach (string path in pruneAfterWrite)
                         registry.RemoveIfEmpty(path);
+                if (actionId != null)
+                {
+                    AtomicJson.Save(file, history);
+                    catalog.Replace(actionId, next);
+                }
                 tx.State = "active";
                 AtomicJson.Save(file, history);
                 return tx.TransactionId;
@@ -245,6 +278,15 @@ namespace RightLoom
                 }
                 --tx.Remaining;
                 AtomicJson.Save(file, history);
+            }
+            if (tx.ActionId != null)
+            {
+                Transaction successor = history.Skip(index + 1).FirstOrDefault(t =>
+                    t.State == "active" && t.ActionId == tx.ActionId);
+                if (successor == null)
+                    catalog.Replace(tx.ActionId, tx.PriorAction);
+                else
+                    successor.PriorAction = tx.PriorAction;
             }
             tx.State = "undone";
             AtomicJson.Save(file, history);

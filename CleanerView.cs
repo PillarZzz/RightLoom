@@ -175,7 +175,7 @@ namespace RightLoom
             foreach (MenuEntry entry in changed)
             {
                 bool shown = visible.Contains(entry);
-                bool wanted = Matches(entry);
+                bool wanted = index.Entries.Contains(entry) && Matches(entry);
                 if (shown && !wanted)
                     visible.Remove(entry);
                 else if (!shown && wanted)

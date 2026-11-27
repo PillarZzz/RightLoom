@@ -105,6 +105,40 @@ namespace RightLoom
             return index;
         }
 
+        internal List<MenuEntry> UpdateAction(MenuIndex index, string id)
+        {
+            List<MenuEntry> changed = new List<MenuEntry>();
+            VendorIdentifier vendors = new VendorIdentifier();
+            ClsidResolver resolver = new ClsidResolver(registry, vendors);
+            for (int i = 0; i < SceneMap.Values.Length; ++i)
+            {
+                string path = ActionRegistrar.VerbPath(i, id);
+                MenuEntry entry = index.Entries.FirstOrDefault(e => String.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+                bool user = gateway.KeyExists(false, path);
+                bool machine = gateway.KeyExists(true, path);
+                if (!user && !machine)
+                {
+                    if (entry != null)
+                    {
+                        index.Entries.Remove(entry);
+                        changed.Add(entry);
+                    }
+                    continue;
+                }
+                if (entry == null)
+                {
+                    entry = new MenuEntry { Path = path, Scope = SceneMap.Classes[i], Scenes = Scopes[SceneMap.Classes[i]] };
+                    index.Add(entry);
+                }
+                entry.UserKey = user;
+                entry.MachineKey = machine;
+                ReadVerb(entry, "RightLoom." + id, vendors, resolver);
+                entry.Changed();
+                changed.Add(entry);
+            }
+            return changed;
+        }
+
         private static void ReadBranch(MenuIndex index, string path, Action action)
         {
             try

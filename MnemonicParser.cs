@@ -31,12 +31,17 @@ namespace RightLoom
         internal static string Strip(string caption)
         {
             string text = (caption ?? "").TrimEnd();
-            if (text.Length >= 4)
+            int end = text.Length;
+            if (text.EndsWith("...", StringComparison.Ordinal))
+                end -= 3;
+            else if (text.EndsWith("…", StringComparison.Ordinal))
+                --end;
+            if (end >= 4)
             {
-                int n = text.Length - 4;
+                int n = end - 4;
                 if (((text[n] == '(' && text[n + 3] == ')') || (text[n] == '（' && text[n + 3] == '）')) &&
                     text[n + 1] == '&' && IsKey(text[n + 2]))
-                    text = text.Substring(0, n).TrimEnd();
+                    text = text.Substring(0, n).TrimEnd() + text.Substring(end);
             }
             StringBuilder result = new StringBuilder();
             for (int i = 0; i < text.Length; ++i)

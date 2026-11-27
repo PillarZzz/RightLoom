@@ -20,6 +20,7 @@ namespace RightLoom
         private readonly SidebarView sidebar;
         private readonly CleanerView cleaner;
         private readonly DetailPane detail;
+        private readonly ShortcutWorkspace shortcuts;
         private readonly Grid pages = new Grid();
         private readonly ContentControl other = new ContentControl();
         private readonly TextBox search = new TextBox();
@@ -36,7 +37,8 @@ namespace RightLoom
         {
         }
 
-        internal MainWindow(Look look, Settings settings, Action notifyShell)
+        internal MainWindow(Look look, Settings settings, Action notifyShell,
+            Func<MenuScene, Task<ProbeOutcome>> probe = null)
         {
             this.look = look;
             this.settings = settings;
@@ -126,6 +128,13 @@ namespace RightLoom
             split.Children.Add(detail);
             pages.Children.Add(split);
             pages.Children.Add(other);
+            shortcuts = new ShortcutWorkspace(this, look, registry, store, overrides, scanner, notifyShell, Navigate,
+                Execute, () => Execute(Migrate), rows =>
+                {
+                    cleaner.UpdateRows(rows);
+                    foreach (MenuEntry row in rows)
+                        detail.RefreshEntry(row);
+                }, probe ?? new ProbeClient(typeof(App).Assembly.Location).ReadAsync);
             search.TextChanged += delegate
             {
                 hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -141,6 +150,7 @@ namespace RightLoom
             Closed += delegate
             {
                 closed = true;
+                shortcuts.Activate(-1);
             };
             PreviewKeyDown += Keys;
         }
@@ -158,12 +168,13 @@ namespace RightLoom
             {
                 MenuIndex next = await scanner.ScanAsync();
                 bool enabled = await Task.Run(new Func<bool>(classic.Enabled));
-                bool migration = await Task.Run(new Func<bool>(legacy.Available));
+                bool migration = await Task.Run(() => shortcuts.HasLegacy(legacy));
                 if (closed)
                     return;
                 index = next;
                 cleaner.SetIndex(index);
                 detail.ShowLegacy(migration);
+                shortcuts.SetIndex(index, migration);
                 ClassicLabel(enabled);
                 ready = true;
                 status.Text = "已读取 " + index.Entries.Count + " 个注册项" +
@@ -206,10 +217,9 @@ namespace RightLoom
 
         private void Migrate()
         {
-            if (ModalDialog.Ask(this, look, "升级复制路径菜单", "将旧菜单指向右枢的多选复制动作，可在操作历史中撤销。", true))
+            if (ModalDialog.Ask(this, look, "升级复制路径菜单", "在动作库启用复制路径，并收起原菜单。可在操作历史中一并撤销。", true))
             {
-                legacy.Migrate(store);
-                notifyShell();
+                shortcuts.ImportLegacy(legacy);
                 RefreshScan();
             }
         }
@@ -258,12 +268,19 @@ namespace RightLoom
         internal void Navigate(int target)
         {
             page = target;
+            shortcuts.Activate(page);
             sidebar.SelectPage(page);
             pages.Children[0].Visibility = page == 0 ? Visibility.Visible : Visibility.Collapsed;
             other.Visibility = page == 0 ? Visibility.Collapsed : Visibility.Visible;
             if (page == 0)
             {
                 detail.SelectEntry(cleaner.Selected);
+                return;
+            }
+            if (page == 1 || page == 2)
+            {
+                status.Text = "已读取 " + index.Entries.Count + " 个注册项";
+                other.Content = page == 1 ? (UIElement)shortcuts.Studio : shortcuts.Actions;
                 return;
             }
             StackPanel panel = new StackPanel { Margin = new Thickness(28) };
@@ -301,9 +318,7 @@ namespace RightLoom
             }
             else
             {
-                string[] descriptions = { "", "快捷键分布与冲突检查将在第三阶段开放。",
-                    "内置动作与自定义命令将在第三阶段开放。", "菜单快照与变更对比将在第四阶段开放。" };
-                panel.Children.Add(Look.ElevatedCard(Look.Text(descriptions[page], 16, "Quiet")));
+                panel.Children.Add(Look.ElevatedCard(Look.Text("菜单快照与变更对比将在第四阶段开放。", 16, "Quiet")));
             }
             other.Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }
@@ -323,7 +338,12 @@ namespace RightLoom
         {
             settings.Theme = look.Mode == "system" ? "light" : look.Mode == "light" ? "dark" : "system";
             settings.Save();
-            look.Apply(settings.Theme);
+            ApplyTheme(settings.Theme);
+        }
+
+        internal void ApplyTheme(string mode)
+        {
+            look.Apply(mode);
             ThemeLabel();
         }
 

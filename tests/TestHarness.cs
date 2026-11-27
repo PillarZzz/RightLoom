@@ -1,0 +1,72 @@
+using System;
+using System.IO;
+using System.Text;
+
+namespace RightLoom.Tests
+{
+    internal static class TestHarness
+    {
+        internal static string Sandbox;
+        internal static string Token;
+        internal static string Shipped;
+        private static int passed;
+
+        internal static void Require(bool condition, string description)
+        {
+            if (!condition)
+                throw new InvalidOperationException(description);
+            Log("PASS  " + description);
+            ++passed;
+        }
+
+        private static void Log(string text)
+        {
+            File.AppendAllText(Path.Combine(Sandbox, "checks.log"), text + Environment.NewLine, new UTF8Encoding(false));
+        }
+
+        [STAThread]
+        internal static int Main(string[] args)
+        {
+            if (args.Length < 2)
+                return 2;
+            Sandbox = Path.GetFullPath(args[0]);
+            Token = Guid.ParseExact(Environment.GetEnvironmentVariable("RIGHTLOOM_TEST_ID"), "N").ToString("N");
+            Shipped = Environment.GetEnvironmentVariable("RIGHTLOOM_TEST_EXE");
+            try
+            {
+                if (AppPaths.Data != Path.Combine(Sandbox, "Data") ||
+                    AppPaths.LocalData != Path.Combine(Sandbox, "Local") || !File.Exists(Shipped))
+                    throw new InvalidOperationException("Missing test environment.");
+                if (args[1] == "transactions")
+                {
+                    using (PrivateRegistry registry = new PrivateRegistry(Sandbox))
+                        TransactionChecks.Run();
+                }
+                else if (args[1] == "headless")
+                    HeadlessRunnerChecks.Run();
+                else if (args[1] == "sender")
+                {
+                    HeadlessRunnerChecks.Sender(args[2], args[3]);
+                    return 0;
+                }
+                else if (args[1] == "capture")
+                {
+                    File.WriteAllLines(Path.Combine(Sandbox, "capture.tmp"), new ArraySegment<string>(args, 2, args.Length - 2));
+                    File.Move(Path.Combine(Sandbox, "capture.tmp"), Path.Combine(Sandbox, "captured"));
+                    return 0;
+                }
+                else if (args[1] == "runner")
+                    RunnerChecks.Run();
+                else
+                    return 2;
+                Log(passed + " checks passed (" + args[1] + ").");
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Log("FAIL  " + error);
+                return 1;
+            }
+        }
+    }
+}

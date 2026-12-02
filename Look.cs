@@ -89,20 +89,20 @@ namespace RightLoom
                 app.Resources[Roles[i]] = brush;
             }
             foreach (Window window in app.Windows)
-            {
-                IntPtr handle = new WindowInteropHelper(window).Handle;
-                if (handle != IntPtr.Zero)
-                    NativeMethods.Frame(handle, IsDark);
-            }
+                ApplyFrame(window);
+        }
+
+        private void ApplyFrame(Window window)
+        {
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            if (handle != IntPtr.Zero)
+                NativeMethods.Frame(handle, IsDark);
         }
 
         internal void Frame(Window window)
         {
             window.SetResourceReference(Window.StyleProperty, "ShellWindow");
-            window.SourceInitialized += delegate
-            {
-                NativeMethods.Frame(new WindowInteropHelper(window).Handle, IsDark);
-            };
+            window.SourceInitialized += delegate { ApplyFrame(window); };
         }
 
         internal static System.Windows.Shapes.Path Icon(string key)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.Win32;
@@ -12,6 +13,7 @@ namespace RightLoom.Tests
 
         internal static void Run(MenuFixture f)
         {
+            AttributionHints();
             var png = ProbeTarget.Preset("png");
             var zip = ProbeTarget.Preset("zip");
             const string package = "Microsoft.MenuFixture_1.0.0.0_x64__fixture";
@@ -65,6 +67,13 @@ namespace RightLoom.Tests
             probe.Items.Add(ProbeItem.Create("询问助手", Modern.ToLowerInvariant(), false, 5));
             probe.Attributions.Add(new ProbeAttribution { Clsid = Classic, Labels = new[] { "上传至ima知识库", "使用ima解读" } });
             var builder = new LiveMenuBuilder(f.Gateway);
+            var fallback = builder.BuildRegistryFallback(png, "探测超时");
+            var registration = fallback.VisibleItems.Single(r => r.RegistryEntry.Scope == "Choice.Picture");
+            TestHarness.Require(fallback.Notice.Contains("实时探测超时") && registration.CanToggle && registration.CanEditKey &&
+                fallback.SuppressedItems.Any(r => r.RegistryEntry.Shift) &&
+                fallback.VisibleItems.Concat(fallback.SuppressedItems).Select(r => r.RegistryEntry.Path)
+                    .OrderBy(p => p).SequenceEqual(types.ForTarget(png).Entries.Select(e => e.Path).OrderBy(p => p)),
+                "timeout fallback retains every applicable registry entry, edit controls and suppressed rows");
             var doc = builder.Build(png, probe);
             var rows = doc.VisibleItems;
             TestHarness.Require(rows.Count == 6 && rows[1].IsSeparator && !rows[1].CanToggle &&
@@ -100,6 +109,11 @@ namespace RightLoom.Tests
 
             var overrides = new OverrideEngine(f.Gateway, f.User, delegate { });
             string before = f.Snapshot();
+            string fallbackChange = overrides.SetStaticHidden(registration.RegistryEntry, true);
+            TestHarness.Require(builder.BuildRegistryFallback(png, "探测超时").SuppressedItems.Any(r =>
+                r.RegistryEntry.Path == registration.RegistryEntry.Path && r.CanToggle) &&
+                f.User.Undo(fallbackChange) && f.Snapshot() == before,
+                "a fallback switch hides its real registration and the transaction restores it");
             string tx = overrides.SetClsidBlocked(Modern.ToLowerInvariant(), "询问助手", true);
             var cold = new LiveMenuBuilder(f.Gateway);
             var stale = builder.Build(png,probe);
@@ -128,11 +142,51 @@ namespace RightLoom.Tests
             string custom = Path.Combine(TestHarness.Sandbox, "实际 文件.other");
             File.WriteAllText(custom, "preserve this content");
             var target = ProbeTarget.FromPath(custom);
-            TestHarness.Require(target.Extension == ".other" && target.CustomPath == custom &&
-                new ProbeClient(TestHarness.Shipped).Read(target, false).Live && File.ReadAllText(custom) == "preserve this content",
-                "custom file is probed in place and survives cleanup");
+            using (var client = new ProbeClient(TestHarness.Shipped))
+                TestHarness.Require(target.Extension == ".other" && target.CustomPath == custom &&
+                    client.Read(target, false).Live && File.ReadAllText(custom) == "preserve this content",
+                    "custom file is probed in place and survives cleanup");
             TestHarness.Require(new[] { "txt", "png", "zip", "pdf", "folder", "dir-bg", "desktop-bg", "drive" }.Select(ProbeTarget.Preset)
                 .Count() == 8, "all preset names are accepted");
+        }
+
+        private static void AttributionHints()
+        {
+            string system = Path.Combine(Environment.SystemDirectory, "shell32.dll");
+            string root = Directory.CreateDirectory(Path.Combine(TestHarness.Sandbox, @"Program Files\PowerToys")).FullName;
+            string desktop = Path.Combine(root, "PowerRenameExt.dll");
+            File.Copy(system, desktop);
+            var vendors = new VendorIdentifier();
+            var entry = new MenuEntry { Scope = "*", Vendor = vendors.Identify(desktop) };
+            entry.Com = new ComRegistration { Id = Classic, Server = entry.Vendor };
+            TestHarness.Require(entry.Com.VendorName == "Microsoft" && HandlerAttribution.Eligible(entry),
+                "Microsoft desktop DLL in the private Program Files directory participates in attribution");
+            var builtin = new MenuEntry { Vendor = vendors.Identify(system) };
+            builtin.Com = new ComRegistration { Id = Classic, Server = builtin.Vendor };
+            TestHarness.Require(!HandlerAttribution.Eligible(builtin), "Microsoft Windows system DLL is excluded");
+
+            var candidates = new List<MenuEntry> { entry };
+            var labels = new HashSet<string> { "共享", "文本专属" };
+            var hints = new HandlerHints();
+            int queries = 0;
+            Func<string,ProbeAttribution> query = id =>
+            {
+                System.Threading.Interlocked.Increment(ref queries);
+                return new ProbeAttribution { Clsid = id, Labels = labels.ToArray() };
+            };
+            hints.Collect(candidates, labels, new ProbeResult(), query);
+            labels.Remove("文本专属");
+            var next = new ProbeResult();
+            hints.Collect(candidates, labels, next, query);
+            TestHarness.Require(queries == 1 && next.Attributions.Single().Labels.SequenceEqual(labels),
+                "another preset reuses only shared labels actually present in its own menu");
+            var specific = new MenuEntry { Scope = ".png", Com = new ComRegistration { Id = Modern } };
+            candidates.Add(specific);
+            labels.Add("图片专属");
+            hints.Collect(candidates, labels, new ProbeResult(), query);
+            TestHarness.Require(queries == 2, "only the remaining candidate is queried for unclaimed labels");
+            new HandlerHints().Collect(candidates, labels, new ProbeResult(), query);
+            TestHarness.Require(queries == 4, "a separate session cannot reuse previous ownership hints");
         }
     }
 }

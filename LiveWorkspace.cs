@@ -4,6 +4,7 @@ using System.Linq;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace RightLoom
 {
@@ -91,10 +92,18 @@ namespace RightLoom
         private string currentKey;
         private int version;
         private bool loading;
+        private readonly Dictionary<string,Task<LiveMenuDocument>> inflight =
+            new Dictionary<string,Task<LiveMenuDocument>>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<KeyValuePair<string,Action>> waiting = new List<KeyValuePair<string,Action>>();
+        private readonly Action resetReader;
+        private readonly Action<string> progress;
+        private int generation;
+        private bool running, warming;
 
         internal LiveWorkspace(FrameworkElement advanced, Func<ProbeTarget,Task<LiveMenuDocument>> read,
             OverrideEngine engine, Func<MenuEntry,string> edit, Action<MenuEntry,string> caption,
-            Action<LiveMenuItem,bool> changed, Action restart, Action<MenuScene,char> bind, Action<Action> execute, Action clearSearch)
+            Action<LiveMenuItem,bool> changed, Action restart, Action<MenuScene,char> bind, Action<Action> execute, Action clearSearch,
+            Action<string> progress = null, Action resetReader = null)
         {
             this.read = read;
             this.engine = engine;
@@ -102,12 +111,36 @@ namespace RightLoom
             this.caption = caption;
             this.changed = changed;
             this.restart = restart;
+            this.progress = progress;
+            this.resetReader = resetReader;
             View = new LiveWorkbenchView(advanced,t => Load(t),bind,(r,a,k) => execute(() => Act(r,a,k)),execute,clearSearch);
         }
 
         internal void Cancel()
         {
             ++version;
+            ResetReads();
+        }
+
+        private void ResetReads()
+        {
+            ++generation;
+            inflight.Clear();
+            // Queued delegates check the generation and complete their waiters as cancelled.
+            while (waiting.Count != 0)
+                StartNext();
+            running = warming = false;
+            if (resetReader != null)
+                resetReader();
+            if (progress != null)
+                progress("");
+        }
+
+        private void StartNext()
+        {
+            var start = waiting[0].Value;
+            waiting.RemoveAt(0);
+            start();
         }
 
         internal void InvalidateAll()
@@ -125,6 +158,104 @@ namespace RightLoom
                 "path:" + Path.GetFullPath(target.CustomPath).TrimEnd(Path.DirectorySeparatorChar);
         }
 
+        private Task<LiveMenuDocument> Request(ProbeTarget target, bool background = false)
+        {
+            string key = TargetKey(target);
+            Task<LiveMenuDocument> existing;
+            if (inflight.TryGetValue(key, out existing))
+            {
+                int index = waiting.FindIndex(pair => String.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase));
+                if (!background && index > 0)
+                {
+                    var queued = waiting[index];
+                    waiting.RemoveAt(index);
+                    waiting.Insert(0, queued);
+                }
+                return existing;
+            }
+            var source = new TaskCompletionSource<LiveMenuDocument>();
+            inflight.Add(key, source.Task);
+            int batch = generation;
+            Action start = () => ReadTarget(target, key, batch, source);
+            if (running)
+                waiting.Insert(background ? waiting.Count : 0, new KeyValuePair<string,Action>(key, start));
+            else
+                start();
+            return source.Task;
+        }
+
+        private async void ReadTarget(ProbeTarget target, string key, int batch, TaskCompletionSource<LiveMenuDocument> source)
+        {
+            if (batch != generation)
+            {
+                source.SetCanceled();
+                return;
+            }
+            running = true;
+            try
+            {
+                var document = await read(target);
+                if (batch != generation)
+                {
+                    source.SetCanceled();
+                    return;
+                }
+                if (document == null)
+                    throw new InvalidDataException("未收到菜单数据。");
+                cache[key] = new CachedTarget(document);
+                source.SetResult(document);
+            }
+            catch (Exception error)
+            {
+                source.TrySetException(error);
+            }
+            finally
+            {
+                if (batch == generation)
+                {
+                    inflight.Remove(key);
+                    running = false;
+                    if (waiting.Count > 0)
+                        StartNext();
+                }
+            }
+        }
+
+        private async void Warm()
+        {
+            if (warming)
+                return;
+            warming = true;
+            int batch = generation;
+            var presets = LiveWorkbenchView.Presets.Select(ProbeTarget.Preset).ToArray();
+            foreach (var target in presets)
+            {
+                // Yield to rendering and input before admitting another background request.
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                if (batch != generation)
+                    return;
+                if (!cache.ContainsKey(TargetKey(target)))
+                {
+                    ReportProgress(presets);
+                    try { await Request(target, true); }
+                    catch (Exception) { /* The next foreground request can retry. */ }
+                }
+            }
+            if (batch == generation)
+            {
+                ReportProgress(presets, true);
+                warming = false;
+            }
+        }
+
+        private void ReportProgress(ProbeTarget[] presets, bool finished = false)
+        {
+            if (progress == null)
+                return;
+            int ready = presets.Count(t => cache.ContainsKey(TargetKey(t)));
+            progress(finished ? ready + " 个分类已就绪" : "后台预热分类 " + ready + "/" + presets.Length + "…");
+        }
+
         internal async void Load(ProbeTarget target, bool force = false)
         {
             int request = ++version;
@@ -136,6 +267,7 @@ namespace RightLoom
                 loading = false;
                 View.Busy(false);
                 View.Present(current.Document,"",preserve);
+                Warm();
                 return;
             }
             cache.Remove(key);
@@ -146,14 +278,12 @@ namespace RightLoom
             View.Busy(true);
             try
             {
-                var next = await read(target);
+                var next = await Request(target);
                 if (request != version)
                     return;
-                if (next == null)
-                    throw new InvalidDataException("未收到菜单数据。");
-                current = new CachedTarget(next);
+                current = cache[key];
                 View.Present(next,"",preserve);
-                cache[key] = current;
+                Warm();
             }
             catch (Exception error)
             {
@@ -224,6 +354,8 @@ namespace RightLoom
         private void Synchronize(MenuEntry entry, string clsid, bool hidden, bool rename, LiveMenuItem origin)
         {
             bool reload = loading;
+            if (inflight.Count != 0)
+                ResetReads();
             foreach (var pair in cache.ToArray())
             {
                 var state = pair.Value;
@@ -239,6 +371,8 @@ namespace RightLoom
             }
             if (reload)
                 Load(View.Target,true);
+            else
+                Warm();
         }
     }
 }

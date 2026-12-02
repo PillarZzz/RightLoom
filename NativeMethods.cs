@@ -10,13 +10,19 @@ namespace RightLoom
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-        internal static void Frame(IntPtr window, bool dark)
+        internal static bool Frame(IntPtr window, bool dark)
         {
             int mode = dark ? 1 : 0;
             int round = 2;
             if (DwmSetWindowAttribute(window, 20, ref mode, 4) != 0)
                 DwmSetWindowAttribute(window, 19, ref mode, 4);
             DwmSetWindowAttribute(window, 33, ref round, 4);
+            // DWM consumes COLORREF (BGR), matching the Rail and Ink brushes.
+            int caption = dark ? 0x001C1613 : 0x00F3EFEF;
+            int text = dark ? 0x00F6F4F3 : 0x00271811;
+            int captionResult = DwmSetWindowAttribute(window, 35, ref caption, 4);
+            int textResult = DwmSetWindowAttribute(window, 36, ref text, 4);
+            return captionResult == 0 && textResult == 0;
         }
 
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]

@@ -130,6 +130,8 @@ namespace RightLoom
 
     internal sealed class LiveMenuDocument
     {
+        internal string Notice;
+        internal string ProbeError;
         internal readonly List<LiveMenuItem> VisibleItems = new List<LiveMenuItem>();
         internal readonly List<LiveMenuItem> SuppressedItems = new List<LiveMenuItem>();
         internal readonly LiveHotkeySlot[] HotkeySlots = Enumerable.Range('A', 26)

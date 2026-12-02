@@ -48,7 +48,65 @@ namespace RightLoom
 
     internal static class MenuProbe
     {
+        [DllImport("ole32.dll")]
+        private static extern int OleInitialize(IntPtr reserved);
+        [DllImport("ole32.dll")]
+        private static extern void OleUninitialize();
+
+        internal static int InApartment(Func<int> action)
+        {
+            ShellMenuNative.SetErrorMode(0x0001 | 0x0002);
+            using (PrivateUserHive isolation = PrivateUserHive.ForTestSession())
+            {
+                Marshal.ThrowExceptionForHR(OleInitialize(IntPtr.Zero));
+                try { return action(); }
+                finally { OleUninitialize(); }
+            }
+        }
+
+        internal static int Worker()
+        {
+            return InApartment(delegate
+            {
+                var json = new JavaScriptSerializer();
+                var hints = new HandlerHints();
+                using (var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8))
+                using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
+                {
+                    string line;
+                    while ((line = input.ReadLine()) != null)
+                    {
+                        var reply = new ProbeReply();
+                        try
+                        {
+                            var request = json.Deserialize<ProbeRequest>(line);
+                            reply.Id = request.Id;
+                            var scene = ProbeTarget.Preset(request.Scene).Scene;
+                            reply.Result = Capture(scene, request.Path);
+                            if (request.Attribute && (scene == MenuScene.AllFiles || scene == MenuScene.Folders))
+                                HandlerAttribution.Collect(ProbeTarget.FromPath(request.Path), reply.Result,
+                                    request.Preset && scene == MenuScene.AllFiles ? hints : null);
+                        }
+                        catch (Exception error)
+                        {
+                            reply.Result = new ProbeResult { Error = error.Message };
+                        }
+                        output.WriteLine(json.Serialize(reply));
+                        output.Flush();
+                        if (reply.Result.Error != null)
+                            break;
+                    }
+                }
+                return 0;
+            });
+        }
+
         internal static int Run(string[] args)
+        {
+            return InApartment(() => RunCommand(args));
+        }
+
+        private static int RunCommand(string[] args)
         {
             if (args.Length < 2)
                 return 2;
@@ -73,32 +131,27 @@ namespace RightLoom
                     return 2;
             }
             ProbeResult result;
-            ShellMenuNative.SetErrorMode(0x0001 | 0x0002);
             try
             {
                 if (shortForm)
                 {
                     ProbeTarget target = File.Exists(args[1]) || Directory.Exists(args[1]) ?
                         ProbeTarget.FromPath(args[1]) : ProbeTarget.Preset(args[1]);
-                    ProbeOutcome outcome = new ProbeClient(typeof(App).Assembly.Location).Read(target, attribute);
-                    result = outcome.Result ?? new ProbeResult { Error = outcome.Message };
+                    using (var client = new ProbeClient(typeof(App).Assembly.Location))
+                    {
+                        ProbeOutcome outcome = client.Read(target, attribute);
+                        result = outcome.Result ?? new ProbeResult { Error = outcome.Message };
+                    }
                 }
                 else
                 {
-                    using (PrivateUserHive isolation = PrivateUserHive.ForTestSession())
+                    MenuScene scene = ProbeTarget.Preset(args[1]).Scene;
+                    result = Capture(scene, args[2]);
+                    if (attribute && (scene == MenuScene.AllFiles || scene == MenuScene.Folders))
                     {
-                        MenuScene scene = ProbeTarget.Preset(args[1]).Scene;
-                        result = Capture(scene, args[2]);
-                        if (attribute && (scene == MenuScene.AllFiles || scene == MenuScene.Folders))
-                        {
-                            if (output != null)
-                                AtomicJson.Save(output, result);
-                            HandlerAttribution.Collect(ProbeTarget.FromPath(args[2]), result, delegate
-                            {
-                                if (output != null)
-                                    AtomicJson.Save(output, result);
-                            });
-                        }
+                        if (output != null)
+                            AtomicJson.Save(output, result);
+                        HandlerAttribution.Collect(ProbeTarget.FromPath(args[2]), result, null);
                     }
                 }
             }

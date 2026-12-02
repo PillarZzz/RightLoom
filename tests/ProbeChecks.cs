@@ -56,24 +56,7 @@ namespace RightLoom.Tests
             }
             string seedFile = Path.Combine(Path.GetTempPath(), "classes-" + TestHarness.Token + ".hiv");
             File.Copy(Path.Combine(root, "registry.hiv"), seedFile);
-            var client = new ProbeClient(TestHarness.Shipped);
-            foreach (var scene in new[] { MenuScene.AllFiles, MenuScene.Folders })
-            {
-                ProbeOutcome result = client.Read(scene);
-                TestHarness.Require(result.Live && result.Result.Items.Count > 2, "shipping shell probe returns actual " + scene +
-                    " menu: " + result.Message);
-                TestHarness.Require(result.Result.Items.Any(i => i.Verb == "delete" && i.Mnemonic.Length == 1) &&
-                    result.Result.Items.Select(i => i.Position).SequenceEqual(result.Result.Items.Select(i => i.Position).OrderBy(n => n)),
-                    "shell command offsets yield system verbs and localized mnemonics in menu order");
-                if (scene == MenuScene.AllFiles)
-                {
-                    AtomicJson.Save(Path.Combine(TestHarness.Sandbox, "real-menu.json"), result.Result);
-                    TestHarness.Require(result.Result.Items.Any(i => i.IsSeparator && !i.IsSubMenu &&
-                        i.RawText == "" && i.Verb == ""), "shipping HMENU preserves real separators in position");
-                    TestHarness.Require(result.Result.Items.Any(i => i.Verb == "LoomFixture" && i.Mnemonic == "F"),
-                        "shipping probe sees a verb registered only in the private classes hive");
-                }
-            }
+            CheckResident();
             TestHarness.Require(!Directory.EnumerateDirectories(Path.GetTempPath(), "RightLoom-*").Any(),
                 "probe samples and their directories are removed");
             foreach (MenuScene scene in new[] { MenuScene.DirectoryBackground, MenuScene.DesktopBackground, MenuScene.Drives })
@@ -103,6 +86,55 @@ namespace RightLoom.Tests
             File.Delete(output);
             var crash = new ProcessStartInfo(typeof(TestHarness).Assembly.Location, ActionRunner.Quote(TestHarness.Sandbox) + " failed-child");
             TestHarness.Require(!ProbeClient.Run(crash, output, 3000).Live, "child exit without output falls back");
+        }
+
+        private static void CheckResident()
+        {
+            using (var client = new ProbeClient(TestHarness.Shipped))
+            {
+                int resident = 0;
+                foreach (var scene in new[] { MenuScene.AllFiles, MenuScene.Folders })
+                {
+                    ProbeOutcome result = client.Read(scene);
+                    TestHarness.Require(result.Live && result.Result.Items.Count > 2, "shipping shell probe returns actual " + scene +
+                        " menu: " + result.Message);
+                    TestHarness.Require(result.Result.Items.Any(i => i.Verb == "delete" && i.Mnemonic.Length == 1) &&
+                        result.Result.Items.Select(i => i.Position).SequenceEqual(result.Result.Items.Select(i => i.Position).OrderBy(n => n)),
+                        "shell command offsets yield system verbs and localized mnemonics in menu order");
+                    if (scene == MenuScene.AllFiles)
+                    {
+                        resident = client.WorkerId;
+                        AtomicJson.Save(Path.Combine(TestHarness.Sandbox, "real-menu.json"), result.Result);
+                        TestHarness.Require(result.Result.Items.Any(i => i.IsSeparator && !i.IsSubMenu &&
+                            i.RawText == "" && i.Verb == ""), "shipping HMENU preserves real separators in position");
+                        TestHarness.Require(result.Result.Items.Any(i => i.Verb == "LoomFixture" && i.Mnemonic == "F"),
+                            "shipping probe sees a verb registered only in the private classes hive");
+                    }
+                }
+                foreach (string preset in new[] { "png", "zip" })
+                {
+                    var watch = Stopwatch.StartNew();
+                    var outcome = client.Read(ProbeTarget.Preset(preset));
+                    TestHarness.Require(outcome.Live && client.WorkerId == resident,
+                        preset + " reused the same STA worker (" + watch.ElapsedMilliseconds + " ms)");
+                }
+                using (var failed = Process.GetProcessById(resident))
+                {
+                    failed.Kill();
+                    failed.WaitForExit();
+                }
+                TestHarness.Require(client.Read(MenuScene.Folders).Live && client.WorkerId != resident,
+                    "next request recovers after the resident worker crashes");
+                TestHarness.Require(client.Read(ProbeTarget.Preset("png"), true, 0).Message.Contains("超时") &&
+                    client.WorkerId == 0 && client.Read(MenuScene.AllFiles).Live, "request deadline retires the worker and recovers");
+                using (var last = Process.GetProcessById(client.WorkerId))
+                {
+                    if (last.Handle == IntPtr.Zero)
+                        throw new InvalidOperationException("Missing worker handle");
+                    client.Dispose();
+                    TestHarness.Require(last.HasExited && last.ExitCode == 0, "Dispose closes stdin and joins the resident worker");
+                }
+            }
         }
 
         internal const string FixtureId = "{C3828270-7C81-4BC8-9122-05EDCEEA9C38}";

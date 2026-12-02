@@ -29,11 +29,12 @@ namespace RightLoom
                 {
                     System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
                     var builder = new LiveMenuBuilder(registry);
-                    LiveMenuDocument current = null;
+                    var documents = new System.Collections.Generic.Dictionary<string,LiveMenuDocument>();
                     var window = new MainWindow(look, new Settings(), delegate { }, source: registry, readMenu: target =>
                     {
-                        current = builder.Build(target,PreviewRegistry.Menu(target));
-                        return Task.FromResult(current);
+                        var document = builder.Build(target,PreviewRegistry.Menu(target));
+                        documents[target.Scene + target.Extension] = document;
+                        return Task.FromResult(document);
                     });
                     try
                     {
@@ -48,7 +49,11 @@ namespace RightLoom
                             if (i == 2)
                                 window.Workbench.OpenPreset(1);
                             if (i <= 2)
-                                window.Workbench.Select(current.VisibleItems.Single(r => r.DisplayName == (i == 2 ? "向右旋转" : "上传至ima知识库")));
+                            {
+                                var target = window.Workbench.Target;
+                                window.Workbench.Select(documents[target.Scene + target.Extension].VisibleItems.Single(
+                                    r => r.DisplayName == (i == 2 ? "向右旋转" : "上传至ima知识库")));
+                            }
                             var deadline = DateTime.UtcNow.AddSeconds(10);
                             while (window.ScanningJunk && DateTime.UtcNow < deadline)
                                 Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(delegate { }));

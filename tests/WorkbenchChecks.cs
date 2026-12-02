@@ -29,6 +29,7 @@ namespace RightLoom.Tests
             Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             using (Look look = new Look(app, "light"))
             {
+                StudioChecks.Frames(look);
                 var builder = new LiveMenuBuilder(fixture.Gateway);
                 int probes = 0;
                 MainWindow window = new MainWindow(look,new Settings(),delegate { },scene => Task.FromResult(HotkeyChecks.Preview()),

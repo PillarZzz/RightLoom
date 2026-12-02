@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -21,24 +22,29 @@ namespace RightLoom
     {
         // Keep the complete shell menu in the coordinator. A native fault in an
         // individual handler can then destroy only that handler's worker process.
-        internal static void Collect(ProbeTarget target, ProbeResult result, Action checkpoint)
+        internal static bool Eligible(MenuEntry entry)
+        {
+            if (!entry.IsCom || !entry.Active || entry.Com.Id == null || entry.Vendor.Unreadable)
+                return false;
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string path = (entry.Com.Implementation ?? entry.Com.Server).Path;
+            return entry.Com.VendorName != "Microsoft" || String.IsNullOrEmpty(path) ||
+                !Path.GetFullPath(path).StartsWith(windows.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static void Collect(ProbeTarget target, ProbeResult result, HandlerHints hints)
         {
             try
             {
                 var scanner = new FileTypeScanner(WindowsRegistryGateway.ForSession());
-                var candidates = scanner.ForTarget(target, true).Entries.Where(e => e.IsCom && e.Active &&
-                    e.Com.Id != null && e.Com.VendorName != "Microsoft" && !e.Vendor.Unreadable)
-                    .Select(e => e.Com.Id).Distinct(StringComparer.OrdinalIgnoreCase);
+                var labels = new HashSet<string>(result.Items.Where(i => !i.IsSeparator && String.IsNullOrEmpty(i.Verb)
+                    && i.OwnerClsid == null && !LiveMenuBuilder.IsSystemItem(i)).Select(i => i.DisplayName)
+                    .Where(s => !String.IsNullOrWhiteSpace(s)), StringComparer.CurrentCultureIgnoreCase);
+                if (labels.Count == 0)
+                    return;
+                var candidates = scanner.ForTarget(target, true).Entries.Where(Eligible).ToList();
                 string scope = scanner.ClassFor(target);
-                foreach (string id in candidates)
-                {
-                    ProbeAttribution attribution = Query(target.CustomPath, scope, id);
-                    if (attribution != null)
-                    {
-                        result.Attributions.Add(attribution);
-                        checkpoint();
-                    }
-                }
+                (hints ?? new HandlerHints()).Collect(candidates, labels, result, id => Query(target.CustomPath, scope, id));
             }
             catch (Exception)
             {
@@ -57,8 +63,9 @@ namespace RightLoom
                     RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8
                 };
                 using (Process child = Process.Start(start))
+                using (var reader = child.StandardOutput)
                 {
-                    var output = child.StandardOutput.ReadToEndAsync();
+                    var output = reader.ReadToEndAsync();
                     if (!child.WaitForExit(1500))
                     {
                         child.Kill();
@@ -82,17 +89,18 @@ namespace RightLoom
             Guid clsid;
             if (args.Length != 4 || !Guid.TryParseExact(args[3], "B", out clsid))
                 return 2;
-            ShellMenuNative.SetErrorMode(0x0001 | 0x0002);
             // The outer client can also time out and terminate the coordinator.
             using (var deadline = new Timer(s => Environment.Exit(1), null, 2000, Timeout.Infinite))
-            using (var isolation = PrivateUserHive.ForTestSession())
-            using (RegistryKey key = WindowsRegistryGateway.ForSession().OpenAssociation(args[2]))
+            return MenuProbe.InApartment(delegate
             {
-                ProbeAttribution attribution = Read(args[1], clsid, key);
-                using (var writer = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
-                    writer.WriteLine(new JavaScriptSerializer().Serialize(attribution));
-            }
-            return 0;
+                using (RegistryKey key = WindowsRegistryGateway.ForSession().OpenAssociation(args[2]))
+                {
+                    ProbeAttribution attribution = Read(args[1], clsid, key);
+                    using (var writer = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
+                        writer.WriteLine(new JavaScriptSerializer().Serialize(attribution));
+                }
+                return 0;
+            });
         }
 
         private static ProbeAttribution Read(string path, Guid clsid, RegistryKey key)

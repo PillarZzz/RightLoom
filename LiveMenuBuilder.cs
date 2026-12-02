@@ -22,10 +22,46 @@ namespace RightLoom
             return Task.Run(delegate
             {
                 var outcome = client.Read(target);
-                if (!outcome.Live)
-                    throw new IOException(outcome.Message);
-                return Build(target, outcome.Result);
+                return outcome.Live ? Build(target, outcome.Result) : BuildRegistryFallback(target, outcome.Message);
             });
+        }
+
+        internal LiveMenuDocument BuildRegistryFallback(ProbeTarget target, string reason)
+        {
+            var index = new FileTypeScanner(gateway).ForTarget(target);
+            var resolver = new ClsidResolver(new MergedRegistry(gateway), new VendorIdentifier());
+            var doc = new LiveMenuDocument { Notice = (reason ?? "").Contains("超时") ?
+                "实时探测超时，已显示注册表完整项" : "实时探测未完成，已显示注册表完整项", ProbeError = reason };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in index.Entries)
+            {
+                string modern = NormalizeId(entry.ExplorerCommandHandler);
+                var row = RegistrationRow(entry, modern, resolver);
+                if (entry.Hidden || entry.Shift || entry.Programmatic || entry.Blocked || (modern != null && Blocked(modern)))
+                {
+                    doc.SuppressedItems.Add(row);
+                    if (row.TargetClsid != null)
+                        seen.Add(row.TargetClsid);
+                }
+                else
+                    doc.AddVisible(row);
+            }
+            IncludeBlocked(target, doc, seen, resolver);
+            return doc;
+        }
+
+        private LiveMenuItem RegistrationRow(MenuEntry entry, string modern, ClsidResolver resolver)
+        {
+            var row = MakeRow(ProbeItem.Create(entry.Caption ?? "", "", false, 0), entry, modern, null, resolver);
+            if (entry.MachineHidden || entry.MachineShift || entry.Programmatic)
+                row.CanToggle = false;
+            if (entry.IsCom && entry.Com.Id == null)
+            {
+                row.Kind = LiveMenuKind.ClassicComHandler;
+                row.VendorDisplay = entry.Source;
+                row.CanToggle = row.CanEditKey = row.CanShift = false;
+            }
+            return row;
         }
 
         internal LiveMenuDocument Build(ProbeTarget target, ProbeResult probe)
@@ -86,9 +122,7 @@ namespace RightLoom
                 string modern = NormalizeId(entry.ExplorerCommandHandler);
                 if (!(entry.Hidden || entry.Shift || entry.Blocked || (modern != null && Blocked(modern))))
                     continue;
-                var row = MakeRow(ProbeItem.Create(entry.Caption ?? "", "", false, 0), entry, modern, null, resolver);
-                if (entry.MachineHidden || entry.MachineShift || entry.Programmatic)
-                    row.CanToggle = false;
+                var row = RegistrationRow(entry, modern, resolver);
                 if (row.TargetClsid == null || seen.Add(row.TargetClsid))
                     doc.SuppressedItems.Add(row);
             }
@@ -103,14 +137,15 @@ namespace RightLoom
 
         private void IncludeBlocked(ProbeTarget target, LiveMenuDocument doc, HashSet<string> seen, ClsidResolver resolver)
         {
-            string scope = target.Scene + "|" + target.Extension;
+            string scope = target.Scene + "|" + (target.CustomPath ?? target.Extension);
             lock (observed)
             {
                 Dictionary<string, LiveMenuItem> prior;
                 if (!observed.TryGetValue(scope, out prior))
                     observed[scope] = prior = new Dictionary<string, LiveMenuItem>();
-                foreach (LiveMenuItem row in doc.VisibleItems.Where(r => r.TargetClsid != null))
-                    prior[row.TargetClsid] = row;
+                if (doc.Notice == null)
+                    foreach (LiveMenuItem row in doc.VisibleItems.Where(r => r.TargetClsid != null))
+                        prior[row.TargetClsid] = row;
                 foreach (string id in new[] { false, true }.SelectMany(m => gateway.ValueNames(m, WindowsRegistryGateway.Blocked))
                     .Select(NormalizeId).Where(s => s != null).Distinct())
                 {
@@ -174,7 +209,7 @@ namespace RightLoom
             return row;
         }
 
-        private static bool IsSystemItem(ProbeItem item)
+        internal static bool IsSystemItem(ProbeItem item)
         {
             return HotkeyMatrixBuilder.IsSystemVerb(item.Verb) || Equal(item.Verb,"openas") ||
                 Equal(item.Verb,"Windows.Share") || Equal(item.Verb,"Windows.ModernShare") ||

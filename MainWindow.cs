@@ -19,6 +19,7 @@ namespace RightLoom
         private readonly ClassicMenuService classic;
         private readonly SidebarView sidebar;
         private readonly LiveWorkspace live;
+        private ProbeClient client = new ProbeClient(typeof(App).Assembly.Location);
         private readonly JunkPanel junk;
         private readonly Border restartNotice;
         private bool liveDirty;
@@ -35,6 +36,7 @@ namespace RightLoom
         private readonly Button classicButton;
         private readonly Button themeButton;
         private readonly TextBlock status = Look.Text("", 12, "Quiet");
+        private readonly TextBlock warmStatus = Look.Text("", 12, "Quiet");
         private MenuIndex index = new MenuIndex();
         private int page;
         private bool scanning;
@@ -151,8 +153,12 @@ namespace RightLoom
             restartNotice.Visibility = Visibility.Collapsed;
             StudioControls.Top(body,restartNotice);
             status.Margin = new Thickness(18, 5, 0, 5);
-            DockPanel.SetDock(status, Dock.Bottom);
-            body.Children.Add(status);
+            var footer = new StackPanel { Orientation = Orientation.Horizontal };
+            warmStatus.VerticalAlignment = VerticalAlignment.Center;
+            footer.Children.Add(status);
+            footer.Children.Add(warmStatus);
+            DockPanel.SetDock(footer, Dock.Bottom);
+            body.Children.Add(footer);
             body.Children.Add(pages);
             Grid split = new Grid();
             split.ColumnDefinitions.Add(new ColumnDefinition());
@@ -167,12 +173,12 @@ namespace RightLoom
             split.Children.Add(cleaner);
             Grid.SetColumn(detail, 1);
             split.Children.Add(detail);
-            var client = new ProbeClient(typeof(App).Assembly.Location);
             var builder = new LiveMenuBuilder(registry);
             Func<ProbeTarget,Task<LiveMenuDocument>> loader = readMenu ?? (target => builder.ReadAsync(client,target));
             live = new LiveWorkspace(split,loader,overrides,e => ModalDialog.EditCaption(this,look,e),
                 (e,text) => shortcuts.SetCaption(e,text,overrides),LiveChanged,ShowRestart,
-                (scene,key) => shortcuts.Bind(scene,key),Execute,search.Clear);
+                (scene,key) => shortcuts.Bind(scene,key),Execute,search.Clear,
+                text => warmStatus.Text = text.Length == 0 ? "" : " · " + text, ResetProbe);
             pages.Children.Add(live.View);
             pages.Children.Add(other);
             shortcuts = new ShortcutWorkspace(this, look, registry, store, (scene,key) => live.View.OpenKey(scene,key), scanner, notifyShell, Navigate,
@@ -187,7 +193,7 @@ namespace RightLoom
                         if (!structureChanged)
                             live.ApplyRegistration(row,true);
                     }
-                }, probe ?? new ProbeClient(typeof(App).Assembly.Location).ReadAsync);
+                }, probe ?? (scene => client.ReadAsync(scene)));
             search.TextChanged += delegate
             {
                 hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -213,6 +219,13 @@ namespace RightLoom
         internal LiveWorkbenchView Workbench { get { return live.View; } }
         internal bool ScanningJunk { get { return junk.Scanning; } }
 
+        private void ResetProbe()
+        {
+            client.Dispose();
+            if (!closed)
+                client = new ProbeClient(typeof(App).Assembly.Location);
+        }
+
         private void InvalidateLive()
         {
             live.InvalidateAll();
@@ -226,12 +239,17 @@ namespace RightLoom
 
         private async void RefreshScan(Action afterScan, string message = null)
         {
-            if (scanning || closed)
+            if (closed)
                 return;
             InvalidateLive();
+            live.Load(live.View.Target);
+            liveDirty = false;
+            if (scanning)
+                return;
             scanning = true;
             classicButton.IsEnabled = false;
-            pages.IsEnabled = false;
+            other.IsEnabled = false;
+            live.View.IndexBusy(true);
             status.Text = "正在读取菜单…";
             bool ready = false;
             try
@@ -241,7 +259,7 @@ namespace RightLoom
                 bool migration = await Task.Run(() => shortcuts.HasLegacy(legacy));
                 if (closed)
                     return;
-                PresentIndex(next, enabled, migration);
+                PresentIndex(next, enabled, migration, false);
                 if (afterScan != null)
                     afterScan();
                 if (page == 2)
@@ -267,18 +285,20 @@ namespace RightLoom
             finally
             {
                 scanning = false;
-                pages.IsEnabled = true;
+                other.IsEnabled = true;
+                live.View.IndexBusy(false);
                 classicButton.IsEnabled = ready;
             }
         }
 
-        internal void PresentIndex(MenuIndex next, bool enabled, bool migration)
+        internal void PresentIndex(MenuIndex next, bool enabled, bool migration, bool loadMenu = true)
         {
             index = next;
             cleaner.SetIndex(index);
             detail.ShowLegacy(migration);
             shortcuts.SetIndex(index, migration);
-            live.Load(live.View.Target);
+            if (loadMenu)
+                live.Load(live.View.Target);
             liveDirty = false;
             ClassicLabel(enabled);
             status.Text = "已读取 " + index.Entries.Count + " 个注册项";

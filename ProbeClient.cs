@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace RightLoom
@@ -26,9 +25,17 @@ namespace RightLoom
         }
     }
 
-    internal sealed class ProbeClient
+    internal sealed class ProbeClient : IDisposable
     {
         private readonly string executable;
+        private readonly object requests = new object();
+        private readonly object lifetime = new object();
+        private ProbeWorker worker;
+        private string session;
+        private bool busy;
+        private bool disposed;
+
+        internal int WorkerId { get { lock (lifetime) return worker == null ? 0 : worker.Id; } }
         private readonly Dictionary<MenuScene, Task<ProbeOutcome>> pending = new Dictionary<MenuScene, Task<ProbeOutcome>>();
 
         internal ProbeClient(string executable)
@@ -62,54 +69,72 @@ namespace RightLoom
 
         internal ProbeOutcome Read(ProbeTarget target, bool attribute = true, int timeout = 6000)
         {
-            string temp = Path.Combine(Path.GetTempPath(), "RightLoom-" + Guid.NewGuid().ToString("N"));
-            string sample = Path.Combine(temp, "sample" + target.Extension);
-            string output = Path.Combine(temp, "menu.json");
+            lock (requests)
+                return ReadOne(target, attribute, timeout);
+        }
+
+        private ProbeOutcome ReadOne(ProbeTarget target, bool attribute, int timeout)
+        {
             try
             {
-                Directory.CreateDirectory(temp);
-                if (target.CustomPath == null)
-                    target.CreateSample(sample);
-                string arguments = "--probe " + target.Scene + " " + ActionRunner.Quote(target.CustomPath ?? sample) +
-                    " --out " + ActionRunner.Quote(output) + (attribute ? "" : " --no-attribute");
-                return Run(new ProcessStartInfo(executable, arguments), output, timeout, true);
+                lock (lifetime)
+                {
+                    if (disposed)
+                        throw new ObjectDisposedException("ProbeClient");
+                    string activeSession = Environment.GetEnvironmentVariable("RIGHTLOOM_TEST_ID") + "|" + Path.GetTempPath();
+                    if (worker != null && (worker.Exited || session != activeSession))
+                        Retire();
+                    if (worker == null)
+                    {
+                        worker = new ProbeWorker(executable);
+                        session = activeSession;
+                    }
+                    busy = true;
+                }
+                var response = worker.Exchange(target, attribute);
+                if (!response.Wait(timeout))
+                {
+                    lock (lifetime) worker.Stop(false);
+                    try { response.GetAwaiter().GetResult(); }
+                    catch (Exception) { }
+                    throw new TimeoutException("探测超时");
+                }
+                var result = response.GetAwaiter().GetResult();
+                if (result.Error != null || result.Items == null || result.Items.Count == 0 ||
+                    result.Items.Any(i => i == null || i.RawText == null))
+                    throw new InvalidDataException(result.Error ?? "此场景未返回菜单");
+                return new ProbeOutcome(result, "已融合真实菜单 · " + result.Items.Count + " 项");
             }
             catch (Exception error)
             {
-                return ProbeOutcome.Fallback(error.Message);
+                lock (lifetime) Retire();
+                return ProbeOutcome.Fallback(error.GetBaseException().Message);
             }
             finally
             {
-                Cleanup(temp, sample, output);
+                lock (lifetime) busy = false;
             }
         }
 
-        private static void Cleanup(string temp, string target, string output)
+        private void Retire()
         {
-            for (int attempt = 0; attempt < 3 && Directory.Exists(temp); ++attempt)
+            var previous = worker;
+            worker = null;
+            if (previous != null)
+                previous.Dispose();
+        }
+
+        public void Dispose()
+        {
+            lock (lifetime)
             {
-                try
-                {
-                    File.Delete(output);
-                    // A killed writer can leave an atomic JSON staging file.
-                    foreach (string pendingFile in Directory.GetFiles(temp, "menu.json.*.tmp"))
-                        File.Delete(pendingFile);
-                    if (Directory.Exists(target))
-                        Directory.Delete(target);
-                    else
-                        File.Delete(target);
-                    Directory.Delete(temp);
-                    return;
-                }
-                catch (IOException)
-                {
-                    Thread.Sleep(20);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    return;
-                }
+                disposed = true;
+                if (worker != null)
+                    worker.Stop(!busy);
             }
+            lock (requests)
+            lock (lifetime)
+                Retire();
         }
 
         internal static ProbeOutcome Run(ProcessStartInfo start, string output, int timeout, bool privateCheckpoint = false)

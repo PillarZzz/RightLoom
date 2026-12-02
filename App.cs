@@ -37,6 +37,8 @@ namespace RightLoom
                         return ActionRunner.Run(args);
                     case "--probe":
                         return MenuProbe.Run(args);
+                    case "--probe-worker":
+                        return MenuProbe.Worker();
                     case "--probe-handler":
                         try
                         {

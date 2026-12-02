@@ -4,11 +4,42 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 
 namespace RightLoom.Tests
 {
     internal static class StudioChecks
     {
+        internal static void Frames(Look look)
+        {
+            if (System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(Environment.SystemDirectory, "kernel32.dll"))
+                .FileBuildPart < 22000)
+                return;
+            var owner = new Window();
+            look.Frame(owner);
+            try
+            {
+                IntPtr main = new WindowInteropHelper(owner).EnsureHandle();
+                var modal = new ModalDialog(owner, look, "外观", "", false);
+                try
+                {
+                    IntPtr dialog = new WindowInteropHelper(modal).EnsureHandle();
+                    foreach (string mode in new[] { "dark", "light" })
+                    {
+                        look.Apply(mode);
+                        foreach (IntPtr handle in new[] { main, dialog })
+                        {
+                            TestHarness.Require(NativeMethods.Frame(handle, look.IsDark),
+                                "DWM accepts " + mode + " caption and text colors on the " +
+                                (handle == main ? "owner" : "modal"));
+                        }
+                    }
+                }
+                finally { modal.Close(); }
+            }
+            finally { owner.Close(); }
+        }
+
         internal static ProbeResult Menu(ProbeTarget target)
         {
             var menu = PreviewRegistry.Menu(target);
@@ -31,7 +62,8 @@ namespace RightLoom.Tests
         internal static void Canvas(MainWindow window, FrameworkElement root, MenuFixture fixture, Func<int> probes)
         {
             var view = window.Workbench;
-            WorkbenchChecks.WaitFor(() => probes() > 0);
+            WorkbenchChecks.WaitFor(() => probes() == 7 && WorkbenchChecks.Elements<ListBox>(view)
+                .Any(l => l.IsEnabled && l.Items.OfType<LiveMenuRow>().Any()));
             WorkbenchChecks.Layout(root);
             TestHarness.Require(window.AllowDrop && SidebarView.Titles.SequenceEqual(new[] { "右键工作台","快捷动作","清理与巡检","历史与迁移" }),
                 "four Studio destinations and window-wide file drop");
@@ -132,6 +164,7 @@ namespace RightLoom.Tests
             WorkbenchChecks.Layout(root);
             Race(fixture);
             Cache(fixture);
+            Prewarm(fixture);
         }
 
         private static void Race(MenuFixture fixture)
@@ -149,6 +182,47 @@ namespace RightLoom.Tests
             var list = WorkbenchChecks.Elements<ListBox>(workspace.View).Single();
             TestHarness.Require(list.Items.OfType<LiveMenuRow>().Any(r => r.Item.DisplayName == "向右旋转") &&
                 workspace.View.Target.Extension == ".png","late TXT probe cannot replace newer PNG menu or its radar");
+            workspace.Cancel();
+        }
+
+        private static void Prewarm(MenuFixture fixture)
+        {
+            var calls = new System.Collections.Generic.List<string>();
+            var png = new TaskCompletionSource<LiveMenuDocument>();
+            var zip = new TaskCompletionSource<LiveMenuDocument>();
+            var engine = new OverrideEngine(fixture.Gateway, fixture.User, delegate { });
+            string status = "";
+            var workspace = new LiveWorkspace(new Grid(), target =>
+            {
+                string key = target.Extension.Length > 0 ? target.Extension : target.Scene.ToString();
+                calls.Add(key);
+                if (key == ".png" && !png.Task.IsCompleted)
+                    return png.Task;
+                if (key == ".zip" && calls.Count(k => k == key) == 1)
+                    return zip.Task;
+                return Task.FromResult(new LiveMenuDocument());
+            }, engine, e => null, delegate { }, delegate { }, delegate { }, delegate { }, a => a(), delegate { },
+                text => status = text);
+            var view = workspace.View;
+            view.OpenPreset(0);
+            WorkbenchChecks.WaitFor(() => calls.Contains(".png"));
+            view.OpenPreset(1);
+            view.OpenPreset(3);
+            png.SetResult(new LiveMenuDocument());
+            WorkbenchChecks.WaitFor(() => calls.Contains(".zip"));
+            TestHarness.Require(calls.SequenceEqual(new[] { ".txt", ".png", ".pdf", ".zip" }),
+                "TXT starts automatic warmup, PNG joins its pending read, and foreground PDF jumps ahead of ZIP");
+            workspace.InvalidateAll();
+            view.OpenPreset(3);
+            WorkbenchChecks.WaitFor(() => status == "7 个分类已就绪");
+            var expected = new[] { ".pdf", ".txt", ".png", ".zip", "Folders", "DirectoryBackground", "Drives" };
+            TestHarness.Require(calls.Skip(4).SequenceEqual(expected), "refresh starts a new batch from the selected preset");
+            zip.SetResult(new LiveMenuDocument { Notice = "stale ZIP" });
+            view.OpenPreset(2);
+            WorkbenchChecks.Layout(view);
+            TestHarness.Require(calls.Count == 11 && !WorkbenchChecks.Elements<TextBlock>(view).Any(t => t.Text == "stale ZIP"),
+                "late previous batch cannot overwrite cached ZIP and switching to it makes zero probes");
+            workspace.Cancel();
         }
 
         private static void Cache(MenuFixture fixture)
@@ -160,8 +234,9 @@ namespace RightLoom.Tests
             var workspace = new LiveWorkspace(new Grid(),target =>
             {
                 int count;
-                reads.TryGetValue(target.Extension,out count);
-                reads[target.Extension] = count + 1;
+                string targetName = target.CustomPath ?? target.Extension;
+                reads.TryGetValue(targetName,out count);
+                reads[targetName] = count + 1;
                 var menu = PreviewRegistry.Menu(target);
                 menu.Items.Add(ProbeItem.Create("项目工具 38","Row38",false,menu.Items.Count));
                 menu.Items.Single(i => i.DisplayName == "上传至ima知识库").Mnemonic = "U";
@@ -185,16 +260,18 @@ namespace RightLoom.Tests
             TestHarness.Require(reads[".png"] == 1 && !list.Items.Cast<LiveMenuRow>().Any(r => r.Item.TargetClsid == PreviewRegistry.Ima) &&
                 png.SuppressedItems.Count(r => r.TargetClsid == PreviewRegistry.Ima) == 1 && key.State == HotkeyState.Free,
                 "cached PNG immediately reflects the TXT block in both menu and radar");
-            view.OpenPreset(2);
+            string archive = Path.Combine(TestHarness.Sandbox, "first-seen-blocked.zip");
+            File.WriteAllText(archive, "");
+            view.OpenPath(archive);
             view.OpenPreset(1);
             view.Mode(1);
             WorkbenchChecks.Layout(view);
             WorkbenchChecks.Click(WorkbenchChecks.Elements<CheckBox>(Row(list,"上传至ima知识库")).Single());
             TestHarness.Require(original.SequenceEqual(png.VisibleItems) && key.State == HotkeyState.Unique &&
                 documents[".txt"].HotkeySlots['U'-'A'].State == HotkeyState.Unique,"restore recovers both cached radars and PNG order");
-            view.OpenPreset(2);
+            view.OpenPath(archive);
             view.OpenPreset(0);
-            TestHarness.Require(reads[".zip"] == 2 && reads[".txt"] == 1,"only the target first seen while blocked needs a new probe");
+            TestHarness.Require(reads[archive] == 2 && reads[".txt"] == 1,"only the target first seen while blocked needs a new probe");
             var shared = documents[".txt"].VisibleItems.Single(r => r.DisplayName == "项目工具 38").RegistryEntry;
             var pngRow = png.VisibleItems.Single(r => r.RegistryEntry != null && r.RegistryEntry.Path == shared.Path);
             shared.Caption = "新标题(&Q)";

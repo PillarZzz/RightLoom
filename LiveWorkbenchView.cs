@@ -11,7 +11,7 @@ namespace RightLoom
 {
     internal sealed class LiveWorkbenchView : DockPanel
     {
-        private static readonly string[] Presets = { "txt", "png", "zip", "pdf", "folder", "dir-bg", "drive" };
+        internal static readonly string[] Presets = { "txt", "png", "zip", "pdf", "folder", "dir-bg", "drive" };
         private static readonly string[] Names = { "文本 .txt", "图片 .png", "压缩包 .zip", "PDF .pdf", "文件夹", "空白处", "驱动器" };
         private readonly Action<ProbeTarget> load;
         private readonly Action<MenuScene,char> bind;
@@ -21,6 +21,7 @@ namespace RightLoom
         private readonly TextBlock fileName = Look.Text("",13,"Accent");
         private readonly TextBlock title = StudioControls.Heading("",23);
         private readonly TextBlock total = Look.Text("",12,"Quiet");
+        private readonly TextBlock fallback = Look.Text("",12,"Quiet");
         private readonly TextBlock empty = Look.Text("",14,"Quiet");
         private readonly Grid body = new Grid();
         private readonly FrameworkElement advanced;
@@ -31,6 +32,7 @@ namespace RightLoom
         private LiveMenuDocument document = new LiveMenuDocument();
         private LiveMenuItem selected;
         private bool updating;
+        private bool indexBusy, probeBusy;
         private int tab;
         private char pendingKey;
         private string query = "";
@@ -78,6 +80,9 @@ namespace RightLoom
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             heading.Children.Add(title);
             StudioControls.Top(this,heading);
+            fallback.Visibility = Visibility.Collapsed;
+            fallback.Margin = new Thickness(0,0,0,8);
+            StudioControls.Top(this,fallback);
             tabs = new Segments(new[] { "真实菜单", "已收起 (0)", "高级注册表" }, Mode);
             tabs.Margin = new Thickness(0,0,0,12);
             StudioControls.Top(this,tabs);
@@ -182,7 +187,15 @@ namespace RightLoom
 
         internal void Busy(bool loading)
         {
-            body.IsEnabled = !loading;
+            probeBusy = loading;
+            body.IsEnabled = !indexBusy && !probeBusy;
+        }
+
+        internal void IndexBusy(bool loading)
+        {
+            indexBusy = loading;
+            advanced.IsEnabled = !loading;
+            body.IsEnabled = !indexBusy && !probeBusy;
         }
 
         private static string Identity(LiveMenuItem item)
@@ -201,6 +214,9 @@ namespace RightLoom
             rows.Clear();
             selected = null;
             document = doc;
+            fallback.Text = doc.Notice;
+            fallback.ToolTip = doc.ProbeError;
+            fallback.Visibility = String.IsNullOrEmpty(doc.Notice) ? Visibility.Collapsed : Visibility.Visible;
             message = notice;
             if (preserve)
             {

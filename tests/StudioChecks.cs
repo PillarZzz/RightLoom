@@ -131,6 +131,7 @@ namespace RightLoom.Tests
             window.ApplyTheme("light");
             WorkbenchChecks.Layout(root);
             Race(fixture);
+            Cache(fixture);
         }
 
         private static void Race(MenuFixture fixture)
@@ -148,6 +149,68 @@ namespace RightLoom.Tests
             var list = WorkbenchChecks.Elements<ListBox>(workspace.View).Single();
             TestHarness.Require(list.Items.OfType<LiveMenuRow>().Any(r => r.Item.DisplayName == "向右旋转") &&
                 workspace.View.Target.Extension == ".png","late TXT probe cannot replace newer PNG menu or its radar");
+        }
+
+        private static void Cache(MenuFixture fixture)
+        {
+            var reads = new System.Collections.Generic.Dictionary<string,int>();
+            var documents = new System.Collections.Generic.Dictionary<string,LiveMenuDocument>();
+            var builder = new LiveMenuBuilder(fixture.Gateway);
+            var engine = new OverrideEngine(fixture.Gateway,fixture.User,delegate { });
+            var workspace = new LiveWorkspace(new Grid(),target =>
+            {
+                int count;
+                reads.TryGetValue(target.Extension,out count);
+                reads[target.Extension] = count + 1;
+                var menu = PreviewRegistry.Menu(target);
+                menu.Items.Add(ProbeItem.Create("项目工具 38","Row38",false,menu.Items.Count));
+                menu.Items.Single(i => i.DisplayName == "上传至ima知识库").Mnemonic = "U";
+                var doc = builder.Build(target,menu);
+                documents[target.Extension] = doc;
+                return Task.FromResult(doc);
+            },engine,e => null,delegate { },delegate { },delegate { },delegate { },a => a(),delegate { });
+            var view = workspace.View;
+            view.OpenPreset(0);
+            view.OpenPreset(1);
+            view.OpenPreset(0);
+            WorkbenchChecks.Layout(view);
+            TestHarness.Require(reads[".txt"] == 1 && reads[".png"] == 1,"TXT to PNG to TXT reads each target once");
+            var list = WorkbenchChecks.Elements<ListBox>(view).Single();
+            var png = documents[".png"];
+            var original = png.VisibleItems.ToArray();
+            var key = png.HotkeySlots['U'-'A'];
+            TestHarness.Require(key.State == HotkeyState.Unique,"PNG radar initially indexes the extension");
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<CheckBox>(Row(list,"上传至ima知识库")).Single());
+            view.OpenPreset(1);
+            TestHarness.Require(reads[".png"] == 1 && !list.Items.Cast<LiveMenuRow>().Any(r => r.Item.TargetClsid == PreviewRegistry.Ima) &&
+                png.SuppressedItems.Count(r => r.TargetClsid == PreviewRegistry.Ima) == 1 && key.State == HotkeyState.Free,
+                "cached PNG immediately reflects the TXT block in both menu and radar");
+            view.OpenPreset(2);
+            view.OpenPreset(1);
+            view.Mode(1);
+            WorkbenchChecks.Layout(view);
+            WorkbenchChecks.Click(WorkbenchChecks.Elements<CheckBox>(Row(list,"上传至ima知识库")).Single());
+            TestHarness.Require(original.SequenceEqual(png.VisibleItems) && key.State == HotkeyState.Unique &&
+                documents[".txt"].HotkeySlots['U'-'A'].State == HotkeyState.Unique,"restore recovers both cached radars and PNG order");
+            view.OpenPreset(2);
+            view.OpenPreset(0);
+            TestHarness.Require(reads[".zip"] == 2 && reads[".txt"] == 1,"only the target first seen while blocked needs a new probe");
+            var shared = documents[".txt"].VisibleItems.Single(r => r.DisplayName == "项目工具 38").RegistryEntry;
+            var pngRow = png.VisibleItems.Single(r => r.RegistryEntry != null && r.RegistryEntry.Path == shared.Path);
+            shared.Caption = "新标题(&Q)";
+            workspace.ApplyRegistration(shared,true);
+            shared.Shift = true;
+            workspace.ApplyRegistration(shared);
+            TestHarness.Require(pngRow.DisplayName == "新标题" && png.SuppressedItems.Contains(pngRow) &&
+                png.HotkeySlots['Q'-'A'].State == HotkeyState.Free,"external caption and Shift changes reach cached PNG");
+            shared.Shift = false;
+            workspace.ApplyRegistration(shared);
+            TestHarness.Require(png.HotkeySlots['Q'-'A'].Owners.Contains(pngRow) && original.SequenceEqual(png.VisibleItems),
+                "external restore returns the edited key and original row position");
+            workspace.InvalidateAll();
+            view.OpenPreset(1);
+            view.OpenPreset(0);
+            TestHarness.Require(reads[".png"] == 2 && reads[".txt"] == 2,"global invalidation refreshes both targets");
         }
 
         internal static void Junk(MainWindow window, GuardView guard, MenuFixture fixture)

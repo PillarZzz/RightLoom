@@ -14,7 +14,7 @@ namespace RightLoom
         private readonly ActionCatalog catalog;
         private readonly Func<MenuScene, Task<ProbeOutcome>> probe;
         private readonly RegistryScanner scanner;
-        private readonly Action<IEnumerable<MenuEntry>> changed;
+        private readonly Action<IEnumerable<MenuEntry>,bool> changed;
         private readonly Action<int> navigate;
         private readonly Action<Action> execute;
         private readonly Window owner;
@@ -26,7 +26,7 @@ namespace RightLoom
 
         internal ShortcutWorkspace(Window owner, Look look, IRegistryGateway gateway, TransactionStore store,
             Action<MenuScene,char> openKey, RegistryScanner scanner, Action notify, Action<int> navigate, Action<Action> execute,
-            Action migrate, Action<IEnumerable<MenuEntry>> changed, Func<MenuScene, Task<ProbeOutcome>> probe)
+            Action migrate, Action<IEnumerable<MenuEntry>,bool> changed, Func<MenuScene, Task<ProbeOutcome>> probe)
         {
             this.owner = owner;
             this.look = look;
@@ -98,7 +98,7 @@ namespace RightLoom
             registrar.Save(action);
             entry.Caption = text;
             entry.Changed();
-            changed(scanner.UpdateAction(index,action.Id));
+            changed(scanner.UpdateAction(index,action.Id),false);
         }
 
         private void Edit(ActionDefinition action)
@@ -112,7 +112,7 @@ namespace RightLoom
         {
             registrar.Save(action);
             Actions.EndBind();
-            changed(scanner.UpdateAction(index, action.Id));
+            changed(scanner.UpdateAction(index, action.Id),true);
             Actions.UpdateAction(action);
             CheckConflicts(action);
         }
@@ -160,7 +160,7 @@ namespace RightLoom
                 return;
             ++actionVersion;
             registrar.Delete(action.Id);
-            changed(scanner.UpdateAction(index, action.Id));
+            changed(scanner.UpdateAction(index, action.Id),true);
             Actions.Display(catalog.Load(), legacy);
             Actions.Message("已删除 · " + action.Title, 0, '\0');
         }

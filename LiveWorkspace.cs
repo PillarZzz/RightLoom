@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 
@@ -15,11 +16,81 @@ namespace RightLoom
         private readonly Action<MenuEntry,string> caption;
         private readonly Action<LiveMenuItem,bool> changed;
         private readonly Action restart;
-        private readonly List<LiveMenuItem> order = new List<LiveMenuItem>();
-        private readonly Dictionary<LiveMenuItem,List<LiveMenuItem>> groups = new Dictionary<LiveMenuItem,List<LiveMenuItem>>();
-        private LiveMenuDocument document = new LiveMenuDocument();
+        private sealed class CachedTarget
+        {
+            internal readonly LiveMenuDocument Document;
+            private readonly List<LiveMenuItem> Order;
+            private readonly Dictionary<LiveMenuItem,List<LiveMenuItem>> Groups =
+                new Dictionary<LiveMenuItem,List<LiveMenuItem>>();
+
+            internal CachedTarget(LiveMenuDocument document)
+            {
+                Document = document;
+                Order = document.VisibleItems.ToList();
+            }
+
+            internal bool Apply(MenuEntry entry, string clsid, bool hidden, bool rename, LiveMenuItem origin, out bool affected)
+            {
+                var doc = Document;
+                var matches = doc.VisibleItems.Concat(doc.SuppressedItems).Where(row =>
+                    (clsid != null && String.Equals(clsid,row.TargetClsid,StringComparison.OrdinalIgnoreCase)) ||
+                    (entry != null && row.RegistryEntry != null &&
+                     String.Equals(entry.Path,row.RegistryEntry.Path,StringComparison.OrdinalIgnoreCase))).ToList();
+                affected = matches.Count > 0;
+                if (!affected)
+                    return true;
+                foreach (var row in matches)
+                {
+                    if (entry != null && row.RegistryEntry != null &&
+                        String.Equals(entry.Path,row.RegistryEntry.Path,StringComparison.OrdinalIgnoreCase))
+                        row.RegistryEntry = entry;
+                    else if (clsid != null && row.RegistryEntry != null && row.RegistryEntry.IsCom)
+                        row.RegistryEntry.UserBlocked = hidden;
+                    if (rename && row.TargetClsid == null)
+                    {
+                        row.DisplayName = entry.Title;
+                        char? key = MnemonicParser.Extract(entry.Caption);
+                        row.Mnemonic = key >= 'A' && key <= 'Z' ? key.ToString() : "";
+                    }
+                }
+                var visible = matches.Where(doc.VisibleItems.Contains).ToList();
+                if (hidden && visible.Count > 0)
+                {
+                    var representative = visible.Contains(origin) ? origin : visible[0];
+                    Groups[representative] = visible;
+                    foreach (var row in visible)
+                        doc.VisibleItems.Remove(row);
+                    doc.SuppressedItems.Add(representative);
+                }
+                else if (!hidden && !rename)
+                {
+                    foreach (var row in matches.Where(doc.SuppressedItems.Contains))
+                    {
+                        List<LiveMenuItem> group;
+                        if (!Groups.TryGetValue(row,out group))
+                        {
+                            // Only a fresh Shell probe knows the original labels and positions.
+                            return false;
+                        }
+                        doc.SuppressedItems.Remove(row);
+                        var shown = new HashSet<LiveMenuItem>(doc.VisibleItems);
+                        shown.UnionWith(group);
+                        doc.VisibleItems.Clear();
+                        doc.VisibleItems.AddRange(Order.Where(shown.Contains));
+                        Groups.Remove(row);
+                    }
+                }
+                doc.UpdateSlots();
+                return true;
+            }
+        }
+
+        private readonly Dictionary<string,CachedTarget> cache =
+            new Dictionary<string,CachedTarget>(StringComparer.OrdinalIgnoreCase);
+        private CachedTarget current;
+        private string currentKey;
         private int version;
-        private ProbeTarget currentTarget;
+        private bool loading;
 
         internal LiveWorkspace(FrameworkElement advanced, Func<ProbeTarget,Task<LiveMenuDocument>> read,
             OverrideEngine engine, Func<MenuEntry,string> edit, Action<MenuEntry,string> caption,
@@ -31,7 +102,7 @@ namespace RightLoom
             this.caption = caption;
             this.changed = changed;
             this.restart = restart;
-            View = new LiveWorkbenchView(advanced,Load,bind,(r,a,k) => execute(() => Act(r,a,k)),execute,clearSearch);
+            View = new LiveWorkbenchView(advanced,t => Load(t),bind,(r,a,k) => execute(() => Act(r,a,k)),execute,clearSearch);
         }
 
         internal void Cancel()
@@ -39,39 +110,71 @@ namespace RightLoom
             ++version;
         }
 
-        internal async void Load(ProbeTarget target)
+        internal void InvalidateAll()
+        {
+            Cancel();
+            cache.Clear();
+            current = null;
+            loading = false;
+            View.Busy(false);
+        }
+
+        private static string TargetKey(ProbeTarget target)
+        {
+            return target.CustomPath == null ? "preset:" + target.Scene + target.Extension :
+                "path:" + Path.GetFullPath(target.CustomPath).TrimEnd(Path.DirectorySeparatorChar);
+        }
+
+        internal async void Load(ProbeTarget target, bool force = false)
         {
             int request = ++version;
-            bool preserve = currentTarget == target;
-            currentTarget = target;
+            string key = TargetKey(target);
+            bool preserve = String.Equals(currentKey,key,StringComparison.OrdinalIgnoreCase);
+            currentKey = key;
+            if (!force && cache.TryGetValue(key,out current))
+            {
+                loading = false;
+                View.Busy(false);
+                View.Present(current.Document,"",preserve);
+                return;
+            }
+            cache.Remove(key);
+            current = null;
+            loading = true;
+            if (!preserve)
+                View.Present(new LiveMenuDocument(),"正在读取右键菜单…");
             View.Busy(true);
             try
             {
                 var next = await read(target);
-                if (request == version)
-                    Present(next,preserve,"");
+                if (request != version)
+                    return;
+                if (next == null)
+                    throw new InvalidDataException("未收到菜单数据。");
+                current = new CachedTarget(next);
+                View.Present(next,"",preserve);
+                cache[key] = current;
             }
             catch (Exception error)
             {
                 if (request == version)
+                    View.Present(new LiveMenuDocument(),"无法读取此目标的右键菜单。可刷新重试，或查看高级注册表。\n" + error.Message);
+            }
+            finally
+            {
+                if (request == version)
                 {
-                    Present(new LiveMenuDocument(),false,"无法读取此目标的右键菜单。可刷新重试，或查看高级注册表。\n" + error.Message);
+                    loading = false;
+                    View.Busy(false);
                 }
             }
-            finally { if (request == version) View.Busy(false); }
-        }
-
-        private void Present(LiveMenuDocument next, bool preserve, string notice)
-        {
-            document = next;
-            order.Clear();
-            order.AddRange(next.VisibleItems);
-            groups.Clear();
-            View.Present(next,notice,preserve);
         }
 
         private void Act(LiveMenuItem item, string action, char key)
         {
+            if (current == null)
+                return;
+            var document = current.Document;
             bool hidden = document.SuppressedItems.Contains(item);
             if (!hidden && !document.VisibleItems.Contains(item))
                 return;
@@ -84,9 +187,6 @@ namespace RightLoom
                 if (text == null)
                     return;
                 caption(entry,text);
-                item.DisplayName = entry.Title;
-                char? mnemonic = MnemonicParser.Extract(entry.Caption);
-                item.Mnemonic = mnemonic >= 'A' && mnemonic <= 'Z' ? mnemonic.ToString() : "";
             }
             else
             {
@@ -108,81 +208,37 @@ namespace RightLoom
                     engine.SetStaticHidden(entry,!hidden);
                 else
                     return;
-                if (!hidden)
-                    Suppress(item);
-                else if (entry == null || (!entry.Hidden && !entry.Shift && !entry.Blocked))
-                    Restore(item);
             }
-            changed(item, item.TargetClsid != null && action == "toggle" ? !hidden : entry != null && (entry.Hidden || entry.Shift || entry.Blocked));
-            UpdateSlots();
-        }
-
-        private void Suppress(LiveMenuItem item)
-        {
-            var related = document.VisibleItems.Where(r => Same(r,item)).ToList();
-            groups[item] = related;
-            foreach (var row in related)
-                document.VisibleItems.Remove(row);
-            document.SuppressedItems.RemoveAll(r => Same(r,item));
-            document.SuppressedItems.Add(item);
-        }
-
-        private void Restore(LiveMenuItem item)
-        {
-            List<LiveMenuItem> related;
-            if (!groups.TryGetValue(item,out related))
-            {
-                // An item hidden before this session has no observed Shell position or labels.
-                var target = View.Target;
-                View.Dispatcher.BeginInvoke(new Action(delegate
-                {
-                    if (View.Target == target && document.SuppressedItems.Contains(item))
-                        Load(target);
-                }));
-                return;
-            }
-            document.SuppressedItems.Remove(item);
-            foreach (var row in related)
-            {
-                int pos = order.TakeWhile(r => r != row).Count(document.VisibleItems.Contains);
-                document.VisibleItems.Insert(pos,row);
-            }
-            groups.Remove(item);
-        }
-
-        private static bool Same(LiveMenuItem left, LiveMenuItem right)
-        {
-            return left == right || (left.TargetClsid != null && String.Equals(left.TargetClsid,right.TargetClsid,StringComparison.OrdinalIgnoreCase)) ||
-                (left.RegistryEntry != null && right.RegistryEntry != null &&
-                 String.Equals(left.RegistryEntry.Path,right.RegistryEntry.Path,StringComparison.OrdinalIgnoreCase));
-        }
-
-        private void UpdateSlots()
-        {
-            document.UpdateSlots();
-            View.Sync();
+            bool suppressed = item.TargetClsid != null && action == "toggle" ? !hidden :
+                entry != null && (entry.Hidden || entry.Shift || entry.Blocked);
+            Synchronize(entry,item.TargetClsid,suppressed,action == "caption" || action == "key",item);
+            changed(item,suppressed);
         }
 
         internal void ApplyRegistration(MenuEntry entry, bool captionChanged = false)
         {
-            var match = document.VisibleItems.Concat(document.SuppressedItems).FirstOrDefault(r =>
-                (r.RegistryEntry != null && String.Equals(entry.Path,r.RegistryEntry.Path,StringComparison.OrdinalIgnoreCase)) ||
-                (entry.IsCom && entry.Com.Id != null && String.Equals(entry.Com.Id,r.TargetClsid,StringComparison.OrdinalIgnoreCase)));
-            if (match == null)
-                return;
-            match.RegistryEntry = entry;
-            bool hidden = entry.Hidden || entry.Shift || entry.Blocked;
-            if (hidden && document.VisibleItems.Contains(match))
-                Suppress(match);
-            else if (!hidden && document.SuppressedItems.Contains(match))
-                Restore(match);
-            if (captionChanged && !entry.IsCom && match.TargetClsid == null)
+            Synchronize(entry,entry.IsCom ? entry.Com.Id : null,entry.Hidden || entry.Shift || entry.Blocked,
+                captionChanged,null);
+        }
+
+        private void Synchronize(MenuEntry entry, string clsid, bool hidden, bool rename, LiveMenuItem origin)
+        {
+            bool reload = loading;
+            foreach (var pair in cache.ToArray())
             {
-                match.DisplayName = entry.Title;
-                char? key = MnemonicParser.Extract(entry.Caption);
-                match.Mnemonic = key >= 'A' && key <= 'Z' ? key.ToString() : "";
+                var state = pair.Value;
+                bool affected;
+                if (!state.Apply(entry,clsid,hidden,rename,origin,out affected))
+                {
+                    cache.Remove(pair.Key);
+                    if (state == current)
+                        reload = true;
+                }
+                else if (affected && state == current && !reload)
+                    View.Sync();
             }
-            UpdateSlots();
+            if (reload)
+                Load(View.Target,true);
         }
     }
 }

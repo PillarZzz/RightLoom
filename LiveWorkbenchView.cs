@@ -151,13 +151,19 @@ namespace RightLoom
             title.ToolTip = target.CustomPath;
             custom.ToolTip = target.CustomPath + " · 退出自选文件";
             custom.Visibility = target.CustomPath == null ? Visibility.Collapsed : Visibility.Visible;
-            Present(new LiveMenuDocument(),"正在读取右键菜单…");
-            Mode(0);
+            SetMode(0);
             if (read)
                 load(Target);
         }
 
         internal void Mode(int value)
+        {
+            SetMode(value);
+            if (tab != 2)
+                Sync();
+        }
+
+        private void SetMode(int value)
         {
             if (tab != value && value != 2 && !(value == 1 ? document.SuppressedItems : document.VisibleItems).Contains(selected))
                 selected = null;
@@ -165,8 +171,6 @@ namespace RightLoom
             tabs.Select(tab);
             body.Visibility = tab == 2 ? Visibility.Collapsed : Visibility.Visible;
             advanced.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
-            if (tab != 2)
-                Sync();
         }
 
         internal void Search(string text)

@@ -80,6 +80,15 @@ namespace RightLoom.Tests
                 rows[5].VendorDisplay == "Microsoft · Win11 现代扩展", "braced verb resolves packaged command and publisher");
             TestHarness.Require(doc.SuppressedItems.Any(r => r.RegistryEntry != null && r.RegistryEntry.Shift), "Shift registration remains recoverable");
 
+            var system = new ProbeResult();
+            foreach (string verb in new[] { "OpenAs","Windows.Share","Windows.ModernShare","PreviousVersions","sendto" })
+                system.Items.Add(ProbeItem.Create("系统命令",verb,false,system.Items.Count));
+            foreach (string title in new[] { "发送到(&N)","Send to" })
+                system.Items.Add(ProbeItem.Create(title,"",true,system.Items.Count));
+            var builtins = builder.Build(png,system).VisibleItems;
+            TestHarness.Require(builtins.Count == 7 && builtins.All(r => r.Kind == LiveMenuKind.SystemBuiltin &&
+                r.VendorDisplay == "Windows 内置" && !r.CanToggle),"Windows verbs and localized Send to submenus are built in");
+
             var archive = new ProbeResult();
             archive.Items.Add(ProbeItem.Create("剪切(&T)", "cut", false, 0));
             archive.Items.Add(ProbeItem.Create("全部解压缩(&T)", "Extract", false, 1));

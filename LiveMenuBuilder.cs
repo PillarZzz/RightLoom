@@ -39,7 +39,7 @@ namespace RightLoom
                 .Where(a => a.Id != null).ToLookup(a => a.Label, a => a.Id, StringComparer.CurrentCultureIgnoreCase);
             var verbMatches = new Dictionary<ProbeItem, MenuEntry>();
             foreach (ProbeItem item in probe.Items.Where(i => !i.IsSeparator && !String.IsNullOrEmpty(i.Verb) &&
-                !HotkeyMatrixBuilder.IsSystemVerb(i.Verb) && NormalizeId(i.Verb) == null))
+                !IsSystemItem(i) && NormalizeId(i.Verb) == null))
             {
                 MenuEntry match = Unique(active.Where(e => !e.IsCom && Equal(Path.GetFileName(e.Path), item.Verb)));
                 if (match != null)
@@ -47,15 +47,15 @@ namespace RightLoom
             }
             var titleCounts = probe.Items.ToLookup(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase);
             var unclaimed = probe.Items.Where(i => !i.IsSeparator && !verbMatches.ContainsKey(i) &&
-                !HotkeyMatrixBuilder.IsSystemVerb(i.Verb) && NormalizeId(i.Verb) == null && i.OwnerClsid == null)
+                !IsSystemItem(i) && NormalizeId(i.Verb) == null && i.OwnerClsid == null)
                 .ToLookup(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase);
             foreach (ProbeItem item in probe.Items)
             {
-                string modern = NormalizeId(item.OwnerClsid) ?? NormalizeId(item.Verb);
+                string modern = IsSystemItem(item) ? null : NormalizeId(item.OwnerClsid) ?? NormalizeId(item.Verb);
                 string[] owners = labels[item.DisplayName].Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 MenuEntry entry = null;
                 string classic = null;
-                if (!item.IsSeparator && modern == null && !HotkeyMatrixBuilder.IsSystemVerb(item.Verb) &&
+                if (!item.IsSeparator && modern == null && !IsSystemItem(item) &&
                     !verbMatches.TryGetValue(item, out entry))
                 {
                     if (owners.Length == 1 && unclaimed[item.DisplayName].Count() == 1)
@@ -169,9 +169,17 @@ namespace RightLoom
             else
             {
                 row.Kind = LiveMenuKind.SystemBuiltin;
-                row.VendorDisplay = item.IsSeparator ? "" : (HotkeyMatrixBuilder.IsSystemVerb(item.Verb) || Equal(item.Verb,"open")) ? "Windows 内置" : "来源未确认";
+                row.VendorDisplay = item.IsSeparator ? "" : (IsSystemItem(item) || Equal(item.Verb,"open")) ? "Windows 内置" : "来源未确认";
             }
             return row;
+        }
+
+        private static bool IsSystemItem(ProbeItem item)
+        {
+            return HotkeyMatrixBuilder.IsSystemVerb(item.Verb) || Equal(item.Verb,"openas") ||
+                Equal(item.Verb,"Windows.Share") || Equal(item.Verb,"Windows.ModernShare") ||
+                Equal(item.Verb,"PreviousVersions") || Equal(item.Verb,"sendto") ||
+                (item.IsSubMenu && (Equal(item.DisplayName,"发送到") || Equal(item.DisplayName,"Send to")));
         }
 
         private bool Blocked(string id)

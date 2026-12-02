@@ -176,12 +176,17 @@ namespace RightLoom
             pages.Children.Add(live.View);
             pages.Children.Add(other);
             shortcuts = new ShortcutWorkspace(this, look, registry, store, (scene,key) => live.View.OpenKey(scene,key), scanner, notifyShell, Navigate,
-                Execute, () => Execute(Migrate), rows =>
+                Execute, () => Execute(Migrate), (rows,structureChanged) =>
                 {
-                    liveDirty = true;
+                    if (structureChanged)
+                        InvalidateLive();
                     cleaner.UpdateRows(rows);
                     foreach (MenuEntry row in rows)
+                    {
                         detail.RefreshEntry(row);
+                        if (!structureChanged)
+                            live.ApplyRegistration(row,true);
+                    }
                 }, probe ?? new ProbeClient(typeof(App).Assembly.Location).ReadAsync);
             search.TextChanged += delegate
             {
@@ -208,6 +213,12 @@ namespace RightLoom
         internal LiveWorkbenchView Workbench { get { return live.View; } }
         internal bool ScanningJunk { get { return junk.Scanning; } }
 
+        private void InvalidateLive()
+        {
+            live.InvalidateAll();
+            liveDirty = true;
+        }
+
         private void RefreshScan()
         {
             RefreshScan(null);
@@ -217,6 +228,7 @@ namespace RightLoom
         {
             if (scanning || closed)
                 return;
+            InvalidateLive();
             scanning = true;
             classicButton.IsEnabled = false;
             pages.IsEnabled = false;

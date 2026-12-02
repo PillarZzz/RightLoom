@@ -73,11 +73,10 @@ namespace RightLoom
                 else
                     e.Hidden = e.UserKey = true;
                 e.Changed();
-                live.ApplyRegistration(e);
                 detail.RefreshEntry(e);
             }
             cleaner.UpdateRows(changed);
-            liveDirty = true;
+            InvalidateLive();
             guard.MarkBlocked(changed,snapshots.LastBlock());
             status.Text = tx.Summary;
         }
@@ -123,8 +122,7 @@ namespace RightLoom
                 detail.RefreshEntry(entry);
             }
             cleaner.UpdateRows(changed);
-            foreach (MenuEntry entry in changed)
-                live.ApplyRegistration(entry);
+            InvalidateLive();
             if (changed.Any(e => e.IsCom))
                 ShowRestart();
             guard.MarkBlocked(changed, snapshots.LastBlock());

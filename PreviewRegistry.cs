@@ -17,6 +17,12 @@ namespace RightLoom
         private const string Foxit = "{00000000-CAFE-4000-8000-000000000005}";
         private const string Photos = "{00000000-CAFE-4000-8000-000000000008}";
         private const string PixPin = "{00000000-CAFE-4000-8000-000000000006}";
+        private static readonly Lazy<string> RightLoomIcon = new Lazy<string>(delegate
+        {
+            var icon = new MenuIconExtractor().FromRegistration(new MenuEntry { Icon = typeof(App).Assembly.Location });
+            var scale = new System.Windows.Media.ScaleTransform(16.0 / icon.PixelWidth, 16.0 / icon.PixelHeight);
+            return MenuIconExtractor.Encode(new System.Windows.Media.Imaging.TransformedBitmap(icon, scale));
+        });
 
         internal void SeedStudio()
         {
@@ -42,34 +48,41 @@ namespace RightLoom
         internal static ProbeResult Menu(ProbeTarget target)
         {
             var result = new ProbeResult();
-            Action<string,string,bool> add = (label,verb,sub) =>
-                result.Items.Add(ProbeItem.Create(label,verb,sub,result.Items.Count));
+            Action<string,string,bool,string> add = (label,verb,sub,icon) =>
+            {
+                var item = ProbeItem.Create(label,verb,sub,result.Items.Count);
+                item.IsDefault = verb == "open";
+                item.IconPng = icon == "RightLoom" ? RightLoomIcon.Value : PreviewIcons.Png(icon);
+                result.Items.Add(item);
+            };
             Action line = () => result.Items.Add(new ProbeItem { IsSeparator = true, RawText = "", DisplayName = "", Position = result.Items.Count });
-            add("打开(&O)","open",false);
+            add("打开(&O)","open",false,null);
             if (target.Extension == ".png")
             {
-                add("使用“照片”编辑",Photos,false);
-                add("使用 PixPin 贴图",PixPin,false);
-                add("向右旋转(&T)","rotate",false);
+                add("使用“照片”编辑",Photos,false,"Photos");
+                add("使用 PixPin 贴图",PixPin,false,"PixPin");
+                add("向右旋转(&T)","rotate",false,null);
             }
             else
             {
-                add("询问 Copilot",Copilot,false);
-                add("在福昕高级PDF编辑器中转换成PDF",Foxit,false);
+                add("询问 Copilot",Copilot,false,"Copilot");
+                add("在福昕高级PDF编辑器中转换成PDF",Foxit,false,"Foxit");
+                if (target.Extension == ".zip")
+                    add("全部解压缩(&T)...","extract",false,null);
             }
             line();
-            add("复制路径（无引号）(&F)","RightLoom.copy-path-no-quotes",false);
-            add("添加到压缩文件 (Bandizip)","",true);
+            add("复制路径（无引号）(&F)","RightLoom.copy-path-no-quotes",false,"RightLoom");
+            add("添加到压缩文件 (Bandizip)","",true,"Bandizip");
             line();
-            add("上传到百度网盘","",false);
-            add("上传至ima知识库","",false);
-            add("使用ima解读","",false);
+            add("上传到百度网盘","",false,"Baidu");
+            add("上传至ima知识库","",false,"ima");
+            add("使用ima解读","",false,"ima");
             line();
-            add("剪切(&T)","cut",false);
-            add("复制(&C)","copy",false);
-            add("删除(&D)","delete",false);
+            add("剪切(&T)","cut",false,null);
+            add("复制(&C)","copy",false,null);
+            add("删除(&D)","delete",false,null);
             line();
-            add("属性(&R)","properties",false);
+            add("属性(&R)","properties",false,null);
             result.Attributions.Add(new ProbeAttribution { Clsid = Ima, Labels = new[] { "上传至ima知识库","使用ima解读" } });
             result.Attributions.Add(new ProbeAttribution { Clsid = Baidu, Labels = new[] { "上传到百度网盘" } });
             result.Attributions.Add(new ProbeAttribution { Clsid = Archive, Labels = new[] { "添加到压缩文件 (Bandizip)" } });

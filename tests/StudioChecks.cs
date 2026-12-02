@@ -59,15 +59,56 @@ namespace RightLoom.Tests
             return list.Items.Cast<LiveMenuRow>().Single(r => r.Item.DisplayName == title);
         }
 
+        private static void Mirror(ListBox list)
+        {
+            var header = (Grid)list.Tag;
+            var open = Row(list, "打开");
+            var copy = Row(list, "复制路径（无引号）");
+            var archive = Row(list, "添加到压缩文件 (Bandizip)");
+            var plainTitle = WorkbenchChecks.Elements<TextBlock>(open).Single(t => t.Text == "打开(O)");
+            var copyTitle = WorkbenchChecks.Elements<TextBlock>(copy).Single(t => t.Text == "复制路径（无引号）(F)");
+            var blank = WorkbenchChecks.Elements<Image>(open).Single();
+            var icon = WorkbenchChecks.Elements<Image>(copy).Single();
+            TestHarness.Require(plainTitle.FontWeight == FontWeights.SemiBold && copyTitle.FontWeight == FontWeights.Normal &&
+                blank.Source == null && icon.Source != null && icon.Source.IsFrozen && ((Border)blank.Parent).ActualWidth == 16 &&
+                icon.ActualWidth == 16 && icon.ActualHeight == 16 && open.ActualHeight == 28 &&
+                plainTitle.TranslatePoint(new Point(),list).X == copyTitle.TranslatePoint(new Point(),list).X,
+                "default weight, native mnemonics, compact height and real or empty 16-pixel slots align");
+            foreach (var item in new[] { open, copy, archive })
+            {
+                var row = (Grid)item.Content;
+                var source = row.Children.OfType<TextBlock>().Single(t => Grid.GetColumn(t) == 1);
+                var sourceHeader = header.Children.OfType<TextBlock>().Single(t => Grid.GetColumn(t) == 1);
+                var key = row.Children.OfType<Button>().Single();
+                var status = row.Children.OfType<CheckBox>().Single();
+                TestHarness.Require(row.ColumnDefinitions.Count == 4 && Grid.GetColumn(key) == 2 && Grid.GetColumn(status) == 3 &&
+                    source.Text == (string)source.ToolTip && source.ActualWidth > 0 &&
+                    Math.Abs(source.TranslatePoint(new Point(),list).X - sourceHeader.TranslatePoint(new Point(),list).X) <= 1 &&
+                    Math.Abs(row.ActualWidth - header.ActualWidth) <= 1 &&
+                    row.TranslatePoint(new Point(row.ActualWidth,0),list).X <= list.ActualWidth + 1,
+                    "source, key and switch share the header columns inside the viewport");
+            }
+            var arrow = WorkbenchChecks.Elements<TextBlock>(archive).Single(t => t.Text == "›");
+            double edge = ((Grid)archive.Content).ColumnDefinitions[0].ActualWidth;
+            TestHarness.Require(arrow.IsVisible == plainTitle.IsVisible && arrow.Visibility == Visibility.Visible &&
+                Math.Abs(edge - arrow.TranslatePoint(new Point(arrow.ActualWidth,0),archive).X - 8) <= 1,
+                "submenu arrow sits at the mirror's trailing inset");
+        }
+
         internal static void Canvas(MainWindow window, FrameworkElement root, MenuFixture fixture, Func<int> probes)
         {
             var view = window.Workbench;
+            var previewIcons = new[] { "txt", "png" }.SelectMany(p => PreviewRegistry.Menu(ProbeTarget.Preset(p)).Items)
+                .Where(i => i.IconPng != null).Select(i => i.IconPng).Distinct().Select(MenuIconExtractor.Decode).ToArray();
+            TestHarness.Require(previewIcons.Length == 8 && previewIcons.All(i => i.IsFrozen && i.PixelWidth == 16 && i.PixelHeight == 16),
+                "eight distinct preview icons use the production frozen 16-pixel PNG pipeline");
             WorkbenchChecks.WaitFor(() => probes() == 7 && WorkbenchChecks.Elements<ListBox>(view)
                 .Any(l => l.IsEnabled && l.Items.OfType<LiveMenuRow>().Any()));
             WorkbenchChecks.Layout(root);
             TestHarness.Require(window.AllowDrop && SidebarView.Titles.SequenceEqual(new[] { "右键工作台","快捷动作","清理与巡检","历史与迁移" }),
                 "four Studio destinations and window-wide file drop");
             ListBox list = WorkbenchChecks.Elements<ListBox>(view).First(l => l.Items.OfType<LiveMenuRow>().Any());
+            Mirror(list);
             var original = list.Items.Cast<LiveMenuRow>().ToArray();
             var expected = Menu(view.Target).Items;
             TestHarness.Require(original.Select(r => r.Item.DisplayName).SequenceEqual(expected.Select(r => r.DisplayName)) &&
@@ -155,6 +196,7 @@ namespace RightLoom.Tests
             root.Arrange(new Rect(0,0,880,480));
             root.UpdateLayout();
             var inspectorScroll = WorkbenchChecks.Elements<ScrollViewer>(radar).First();
+            Mirror(list);
             TestHarness.Require(inspectorScroll.ScrollableHeight > 0 && caps.All(b =>
             {
                 Rect bounds = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));

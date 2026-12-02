@@ -94,6 +94,8 @@ namespace RightLoom
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(350) });
             list.BorderThickness = new Thickness(0);
             list.Background = Brushes.Transparent;
+            list.Tag = LiveMenuRow.Header();
+            list.SetResourceReference(Control.TemplateProperty, "MenuCanvasList");
             list.SetResourceReference(Control.ForegroundProperty,"Ink");
             ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
             ScrollViewer.SetCanContentScroll(list,false);
@@ -108,7 +110,7 @@ namespace RightLoom
             };
             var stage = new Grid();
             stage.Children.Add(list);
-            empty.Margin = new Thickness(12);
+            empty.Margin = new Thickness(12,40,12,12);
             empty.IsHitTestVisible = false;
             stage.Children.Add(empty);
             body.Children.Add(Look.ElevatedCard(stage,8));
@@ -246,7 +248,7 @@ namespace RightLoom
             try
             {
                 var source = tab == 1 ? document.SuppressedItems : document.VisibleItems;
-                var desired = source.Where(Matches).ToList();
+                var desired = MenuSequence.Clean(source.Where(Matches), r => r.IsSeparator, r => r.DisplayName);
                 var wanted = new HashSet<LiveMenuItem>(desired);
                 foreach (LiveMenuRow old in list.Items.Cast<LiveMenuRow>().Where(r => !wanted.Contains(r.Item)).ToArray())
                     list.Items.Remove(old);

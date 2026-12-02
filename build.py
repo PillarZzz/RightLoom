@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
 ICON_SIZES = (16, 32, 48, 64, 128, 256)
 NET_REFERENCES = (
-    "System", "System.Core", "System.Windows.Forms", "System.Xaml", "System.Xml",
+    "System", "System.Core", "System.Drawing", "System.Windows.Forms", "System.Xaml", "System.Xml",
     "System.Web.Extensions", "WindowsBase", "PresentationCore", "PresentationFramework",
 )
 

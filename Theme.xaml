@@ -94,6 +94,26 @@
         <Setter Property="Background" Value="{DynamicResource SurfaceSubtle}"/>
         <Setter Property="CornerRadius" Value="9"/><Setter Property="Padding" Value="3"/>
     </Style>
+    <ControlTemplate x:Key="MenuCanvasList" TargetType="ListBox">
+        <ScrollViewer Focusable="False" CanContentScroll="False" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled" Tag="{TemplateBinding Tag}">
+            <ScrollViewer.Template>
+                <ControlTemplate TargetType="ScrollViewer">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                        <ContentPresenter Content="{TemplateBinding Tag}"/>
+                        <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Grid.Row="1"/>
+                        <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Row="1" Grid.Column="1" Orientation="Vertical"
+                                   Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}"
+                                   Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"
+                                   Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
+                    </Grid>
+                </ControlTemplate>
+            </ScrollViewer.Template>
+            <ItemsPresenter/>
+        </ScrollViewer>
+    </ControlTemplate>
     <Style x:Key="MenuCanvasRow" TargetType="ListBoxItem">
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">

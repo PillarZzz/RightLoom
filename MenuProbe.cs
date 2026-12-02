@@ -18,6 +18,8 @@ namespace RightLoom
         public string Verb { get; set; }
         public bool IsSubMenu { get; set; }
         public bool IsSeparator { get; set; }
+        public bool IsDefault { get; set; }
+        public string IconPng { get; set; }
         public bool IsModernCommand { get; set; }
         public string OwnerClsid { get; set; }
         public int Position { get; set; }
@@ -251,7 +253,7 @@ namespace RightLoom
             return Read(menu => context.QueryContextMenu(menu, 0, 1, 0x7fff, 0), context);
         }
 
-        internal static ProbeResult Read(Func<IntPtr, int> populate, IContextMenu verbs = null)
+        internal static ProbeResult Read(Func<IntPtr, int> populate, IContextMenu verbs = null, bool readIcons = true)
         {
             ProbeResult result = new ProbeResult();
             IntPtr menu = ShellMenuNative.CreatePopupMenu();
@@ -267,7 +269,9 @@ namespace RightLoom
                 {
                     ShellMenuNative.ItemInfo info = new ShellMenuNative.ItemInfo();
                     info.size = (uint)Marshal.SizeOf(info);
-                    info.mask = 0x100 | 0x40 | 0x4 | 0x2; // FTYPE, STRING, SUBMENU, ID
+                    info.mask = 0x100 | 0x40 | 0x4 | 0x2 | 0x01; // FTYPE, STRING, SUBMENU, ID, STATE
+                    if (readIcons)
+                        info.mask |= 0x80 | 0x08; // BITMAP, CHECKMARKS
                     if (!ShellMenuNative.GetMenuItemInfoW(menu, (uint)i, true, ref info))
                         throw new Win32Exception();
                     if ((info.type & 0x800) != 0)
@@ -286,14 +290,32 @@ namespace RightLoom
                         StringBuilder verb = new StringBuilder(512);
                         bool known = verbs != null && info.id >= 1 && info.id <= 0x7fff &&
                             verbs.GetCommandString(new UIntPtr(info.id - 1), 4, IntPtr.Zero, verb, 512) == 0;
-                        result.Items.Add(ProbeItem.Create(Marshal.PtrToStringUni(info.text, (int)info.length),
-                            known ? verb.ToString() : "", info.submenu != IntPtr.Zero, i));
+                        var item = ProbeItem.Create(Marshal.PtrToStringUni(info.text, (int)info.length),
+                            known ? verb.ToString() : "", info.submenu != IntPtr.Zero, i);
+                        if (!String.IsNullOrWhiteSpace(item.DisplayName))
+                        {
+                            item.IsDefault = (info.state & 0x1000) != 0;
+                            if (readIcons)
+                            {
+                                try
+                                {
+                                    item.IconPng = MenuIconExtractor.FromBitmap(info.bitmap) ??
+                                        MenuIconExtractor.FromBitmap(info.uncheckedBitmap);
+                                }
+                                catch (Exception)
+                                {
+                                    // A broken extension bitmap must not discard its command or subsequent items.
+                                }
+                            }
+                            result.Items.Add(item);
+                        }
                     }
                     finally
                     {
                         Marshal.FreeCoTaskMem(info.text);
                     }
                 }
+                result.Items = MenuSequence.Clean(result.Items, i => i.IsSeparator, i => i.DisplayName);
                 return result;
             }
             finally

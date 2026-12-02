@@ -12,6 +12,8 @@ namespace RightLoom.Tests
     {
         internal static void Run()
         {
+            CheckPrivateHivePng();
+            IconExtraction();
             string temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
             if (!String.Equals(temp, Path.Combine(TestHarness.Sandbox, "Temp"), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Probe cleanup requires the private temporary directory.");
@@ -25,6 +27,121 @@ namespace RightLoom.Tests
                     File.Delete(file);
             }
             TestHarness.Require(Directory.GetFiles(temp, "probe-*.hiv").Length == 0, "parent cleans private hives after probe processes exit");
+        }
+
+        [DllImport("gdi32")]
+        private static extern IntPtr CreateDIBSection(IntPtr dc, int[] info, uint usage,
+            out IntPtr bits, IntPtr section, uint offset);
+        [DllImport("gdi32")]
+        private static extern bool DeleteObject(IntPtr bitmap);
+        [DllImport("user32", ExactSpelling = true)]
+        private static extern bool AppendMenuW(IntPtr menu, uint flags, UIntPtr id, [MarshalAs(UnmanagedType.LPWStr)] string label);
+        [DllImport("user32", ExactSpelling = true)]
+        private static extern bool SetMenuItemInfoW(IntPtr menu, uint position, bool byPosition, ref ShellMenuNative.ItemInfo item);
+        [DllImport("user32")]
+        private static extern uint GetGuiResources(IntPtr process, uint kind);
+
+        private static IntPtr CreateFixtureBitmap(out IntPtr bits)
+        {
+            int[] header = { 40, 16, -16, (32 << 16) | 1, 0, 0, 0, 0, 0, 0 };
+            IntPtr bitmap = CreateDIBSection(IntPtr.Zero, header, 0, out bits, IntPtr.Zero, 0);
+            if (bitmap == IntPtr.Zero)
+                throw new InvalidOperationException("Cannot create fixture DIB");
+            return bitmap;
+        }
+
+        private static void CheckPrivateHivePng()
+        {
+            using (var hive = PrivateUserHive.ForTestSession())
+            using (var encoder = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(
+                @"CLSID\{27949969-876A-41D7-9447-568F6A35A4DC}"))
+            {
+                IntPtr bits;
+                IntPtr bitmap = CreateFixtureBitmap(out bits);
+                try
+                {
+                    Marshal.WriteInt32(bits, unchecked((int)0xff123456));
+                    string png = MenuIconExtractor.FromBitmap(bitmap);
+                    using (var stream = new MemoryStream(Convert.FromBase64String(png)))
+                    using (var image = new System.Drawing.Bitmap(stream))
+                        TestHarness.Require(hive != null && encoder == null &&
+                            image.RawFormat.Guid == System.Drawing.Imaging.ImageFormat.Png.Guid &&
+                            image.GetPixel(0, 0).ToArgb() == unchecked((int)0xff123456),
+                            "menu bitmap encodes as PNG with the WIC PNG encoder absent from private HKCR");
+                }
+                finally
+                {
+                    DeleteObject(bitmap);
+                }
+            }
+        }
+
+        private static void BitmapFixture(bool alpha)
+        {
+            IntPtr bits;
+            IntPtr bitmap = CreateFixtureBitmap(out bits);
+            try
+            {
+                var pixels = new byte[16 * 16 * 4];
+                pixels[2] = 64;
+                pixels[3] = alpha ? (byte)128 : (byte)0;
+                Marshal.Copy(pixels, 0, bits, pixels.Length);
+                var result = MenuProbe.Read(menu =>
+                {
+                    var info = new ShellMenuNative.ItemInfo { mask = 0x01 | 0x80 | 0x08, state = 0x1000,
+                        bitmap = alpha ? bitmap : new IntPtr(-1), uncheckedBitmap = alpha ? IntPtr.Zero : bitmap };
+                    info.size = (uint)Marshal.SizeOf(info);
+                    if (!AppendMenuW(menu, 0, new UIntPtr(1), "Fixture(&F)") || !SetMenuItemInfoW(menu, 0, true, ref info))
+                        throw new InvalidOperationException("Cannot attach fixture menu bitmap");
+                    return 0;
+                });
+                var item = result.Items.Single();
+                var image = MenuIconExtractor.Decode(item.IconPng);
+                var straight = new System.Windows.Media.Imaging.FormatConvertedBitmap(image, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                straight.CopyPixels(pixels, 64, 0);
+                byte[] signature = { 137, 80, 78, 71, 13, 10, 26, 10 };
+                if (!Convert.FromBase64String(item.IconPng).Take(8).SequenceEqual(signature) ||
+                    !item.IsDefault || !image.IsFrozen || image.PixelWidth != 16 || image.PixelHeight != 16 ||
+                    pixels[3] != (alpha ? 128 : 255) || Math.Abs(pixels[2] - (alpha ? 128 : 64)) > 1 ||
+                    pixels[7] != (alpha ? 0 : 255))
+                    throw new InvalidDataException("Incorrect PNG color, opacity, extent or default flag");
+            }
+            finally
+            {
+                if (!DeleteObject(bitmap))
+                    throw new InvalidOperationException("Borrowed bitmap was destroyed by the extractor");
+            }
+        }
+
+        private static void IconExtraction()
+        {
+            TestHarness.Require(Enumerable.Range(-1,13).All(i => MenuIconExtractor.FromBitmap(new IntPtr(i)) == null),
+                "HBMMENU sentinels and null are skipped");
+            string file = Path.Combine(TestHarness.Sandbox, "Icon, fixture.exe");
+            File.Copy(TestHarness.Shipped, file);
+            var entry = new MenuEntry { Icon = ActionRunner.Quote(file) + ",0" };
+            var icons = new MenuIconExtractor();
+            var image = icons.FromRegistration(entry);
+            var command = new MenuEntry { Command = ActionRunner.Quote(file) + " arg" };
+            TestHarness.Require(image != null && image.IsFrozen && image.PixelWidth > 0 &&
+                Object.ReferenceEquals(image, icons.FromRegistration(command)), "EXE resource and command share a frozen cached icon");
+            using (Process process = Process.GetCurrentProcess())
+            {
+                BitmapFixture(true);
+                BitmapFixture(false);
+                uint gdi = GetGuiResources(process.Handle, 0), user = GetGuiResources(process.Handle, 1);
+                for (int i = 0; i < 24; i++)
+                {
+                    BitmapFixture(true);
+                    BitmapFixture(false);
+                    new MenuIconExtractor().FromRegistration(entry);
+                }
+                TestHarness.Require(GetGuiResources(process.Handle, 0) <= gdi && GetGuiResources(process.Handle, 1) <= user,
+                    "repeated HMENU, DIB, DC and HICON extraction leaves GDI and USER handle counts stable");
+            }
+            using (var exclusive = File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                TestHarness.Require(exclusive.Length > 0, "extracted image holds no file lock");
+            File.Delete(file);
         }
 
         private static void RunChildren()

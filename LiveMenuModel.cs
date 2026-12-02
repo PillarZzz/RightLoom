@@ -5,6 +5,31 @@ using System.Linq;
 
 namespace RightLoom
 {
+    internal static class MenuSequence
+    {
+        internal static List<T> Clean<T>(IEnumerable<T> rows, Func<T, bool> separator, Func<T, string> title) where T : class
+        {
+            var result = new List<T>();
+            T pending = null;
+            foreach (T row in rows)
+            {
+                if (separator(row))
+                {
+                    if (result.Count > 0 && pending == null)
+                        pending = row;
+                }
+                else if (!String.IsNullOrWhiteSpace(title(row)))
+                {
+                    if (pending != null)
+                        result.Add(pending);
+                    pending = null;
+                    result.Add(row);
+                }
+            }
+            return result;
+        }
+    }
+
     internal sealed class ProbeTarget
     {
         internal readonly MenuScene Scene;
@@ -89,8 +114,11 @@ namespace RightLoom
     {
         internal string DisplayName;
         internal string Mnemonic;
+        internal string MenuCaption;
         internal bool IsSeparator;
         internal bool IsSubMenu;
+        internal bool IsDefault;
+        internal System.Windows.Media.Imaging.BitmapSource Icon;
         internal LiveMenuKind Kind;
         internal string VendorDisplay;
         internal MenuEntry RegistryEntry;
@@ -100,6 +128,31 @@ namespace RightLoom
         internal bool CanToggle;
         internal bool CanShift;
         internal bool CanEditKey;
+
+        internal void SetCaption(string display, string key, string raw)
+        {
+            DisplayName = display;
+            Mnemonic = key != null && key.Length == 1 && key[0] >= 'A' && key[0] <= 'Z' ? key : "";
+            MenuCaption = display;
+            if (display == null || String.IsNullOrEmpty(key) || key.Length != 1 || !MnemonicParser.IsKey(key[0]))
+                return;
+            string caption = (raw ?? "").Split('\t')[0].TrimEnd();
+            string ending = caption.EndsWith("...", StringComparison.Ordinal) ? "..." :
+                caption.EndsWith("…", StringComparison.Ordinal) ? "…" : "";
+            foreach (string hint in new[] { "(" + key + ")", "（" + key + "）" })
+            {
+                if (display.EndsWith(hint, StringComparison.OrdinalIgnoreCase) ||
+                    display.EndsWith(hint + ending, StringComparison.OrdinalIgnoreCase))
+                    return;
+                if (caption.EndsWith(hint.Insert(1,"&") + ending, StringComparison.OrdinalIgnoreCase) &&
+                    display.EndsWith(ending, StringComparison.Ordinal))
+                {
+                    MenuCaption = display.Substring(0, display.Length - ending.Length) + hint + ending;
+                    return;
+                }
+            }
+            MenuCaption = display + "(" + key + ")";
+        }
 
         internal LiveMenuItem Copy()
         {

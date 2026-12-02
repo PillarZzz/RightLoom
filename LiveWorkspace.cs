@@ -49,9 +49,7 @@ namespace RightLoom
                         row.RegistryEntry.UserBlocked = hidden;
                     if (rename && row.TargetClsid == null)
                     {
-                        row.DisplayName = entry.Title;
-                        char? key = MnemonicParser.Extract(entry.Caption);
-                        row.Mnemonic = key >= 'A' && key <= 'Z' ? key.ToString() : "";
+                        row.SetCaption(entry.Title, MnemonicParser.Extract(entry.Caption).ToString(), entry.Caption);
                     }
                 }
                 var visible = matches.Where(doc.VisibleItems.Contains).ToList();

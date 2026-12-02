@@ -9,6 +9,7 @@ namespace RightLoom
     internal sealed class LiveMenuBuilder
     {
         private readonly IRegistryGateway gateway;
+        private readonly MenuIconExtractor icons = new MenuIconExtractor();
         private readonly Dictionary<string, Dictionary<string, LiveMenuItem>> observed =
             new Dictionary<string, Dictionary<string, LiveMenuItem>>(StringComparer.OrdinalIgnoreCase);
 
@@ -74,18 +75,19 @@ namespace RightLoom
                 .SelectMany(a => a.Labels.Select(label => new { Label = label, Id = NormalizeId(a.Clsid) }))
                 .Where(a => a.Id != null).ToLookup(a => a.Label, a => a.Id, StringComparer.CurrentCultureIgnoreCase);
             var verbMatches = new Dictionary<ProbeItem, MenuEntry>();
-            foreach (ProbeItem item in probe.Items.Where(i => !i.IsSeparator && !String.IsNullOrEmpty(i.Verb) &&
+            var items = MenuSequence.Clean(probe.Items, i => i.IsSeparator, i => i.DisplayName);
+            foreach (ProbeItem item in items.Where(i => !i.IsSeparator && !String.IsNullOrEmpty(i.Verb) &&
                 !IsSystemItem(i) && NormalizeId(i.Verb) == null))
             {
                 MenuEntry match = Unique(active.Where(e => !e.IsCom && Equal(Path.GetFileName(e.Path), item.Verb)));
                 if (match != null)
                     verbMatches[item] = match;
             }
-            var titleCounts = probe.Items.ToLookup(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase);
-            var unclaimed = probe.Items.Where(i => !i.IsSeparator && !verbMatches.ContainsKey(i) &&
+            var titleCounts = items.ToLookup(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase);
+            var unclaimed = items.Where(i => !i.IsSeparator && !verbMatches.ContainsKey(i) &&
                 !IsSystemItem(i) && NormalizeId(i.Verb) == null && i.OwnerClsid == null)
                 .ToLookup(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase);
-            foreach (ProbeItem item in probe.Items)
+            foreach (ProbeItem item in items)
             {
                 string modern = IsSystemItem(item) ? null : NormalizeId(item.OwnerClsid) ?? NormalizeId(item.Verb);
                 string[] owners = labels[item.DisplayName].Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -112,7 +114,7 @@ namespace RightLoom
             {
                 var reported = (probe.Attributions ?? new List<ProbeAttribution>()).Where(a =>
                     a != null && a.Labels != null && Equal(NormalizeId(a.Clsid), group.Key)).SelectMany(a => a.Labels);
-                string[] siblings = group.Select(r => r.DisplayName).Concat(reported).Distinct().ToArray();
+                string[] siblings = group.Select(r => r.DisplayName).Concat(reported).Where(s => !String.IsNullOrWhiteSpace(s)).Distinct().ToArray();
                 foreach (LiveMenuItem row in group)
                     row.SiblingLabels = siblings;
             }
@@ -131,7 +133,12 @@ namespace RightLoom
             var blockedIds = new HashSet<string>(doc.SuppressedItems.Where(r => r.TargetClsid != null && Blocked(r.TargetClsid))
                 .Select(r => r.TargetClsid),StringComparer.OrdinalIgnoreCase);
             if (doc.VisibleItems.RemoveAll(r => r.TargetClsid != null && blockedIds.Contains(r.TargetClsid)) > 0)
+            {
+                var visible = MenuSequence.Clean(doc.VisibleItems, r => r.IsSeparator, r => r.DisplayName);
+                doc.VisibleItems.Clear();
+                doc.VisibleItems.AddRange(visible);
                 doc.UpdateSlots();
+            }
             return doc;
         }
 
@@ -164,6 +171,11 @@ namespace RightLoom
                     if (registered != null)
                     {
                         registered.DisplayName = row.DisplayName;
+                        registered.MenuCaption = row.MenuCaption;
+                        registered.Mnemonic = row.Mnemonic;
+                        registered.Icon = row.Icon ?? registered.Icon;
+                        registered.IsDefault = row.IsDefault;
+                        registered.IsSubMenu = row.IsSubMenu;
                         registered.SiblingLabels = row.SiblingLabels;
                         continue;
                     }
@@ -180,10 +192,14 @@ namespace RightLoom
         private LiveMenuItem MakeRow(ProbeItem item, MenuEntry entry, string modern, string classic, ClsidResolver resolver)
         {
             string id = modern ?? classic ?? (entry != null && entry.IsCom ? entry.Com.Id : null);
-            string key = item.Mnemonic ?? "";
-            var row = new LiveMenuItem { DisplayName = item.DisplayName, IsSeparator = item.IsSeparator,
-                Mnemonic = key.Length == 1 && key[0] >= 'A' && key[0] <= 'Z' ? key : "",
+            var row = new LiveMenuItem { IsSeparator = item.IsSeparator,
                 IsSubMenu = item.IsSubMenu, RegistryEntry = entry, TargetClsid = id };
+            row.SetCaption(item.DisplayName, item.Mnemonic, item.RawText);
+            row.IsDefault = item.IsDefault;
+            row.Icon = MenuIconExtractor.Decode(item.IconPng);
+            if (row.Icon == null && entry != null && !IsSystemItem(item) && !Equal(item.Verb, "open") &&
+                !HotkeyMatrixBuilder.IsSystemVerb(Path.GetFileName(entry.Path)) && !Equal(Path.GetFileName(entry.Path), "open"))
+                row.Icon = icons.FromRegistration(entry);
             if (id != null)
             {
                 ComRegistration com = resolver.Resolve(id);
@@ -211,7 +227,7 @@ namespace RightLoom
 
         internal static bool IsSystemItem(ProbeItem item)
         {
-            return HotkeyMatrixBuilder.IsSystemVerb(item.Verb) || Equal(item.Verb,"openas") ||
+            return HotkeyMatrixBuilder.IsSystemVerb(item.Verb) || Equal(item.Verb,"extract") || Equal(item.Verb,"openas") ||
                 Equal(item.Verb,"Windows.Share") || Equal(item.Verb,"Windows.ModernShare") ||
                 Equal(item.Verb,"PreviousVersions") || Equal(item.Verb,"sendto") ||
                 (item.IsSubMenu && (Equal(item.DisplayName,"发送到") || Equal(item.DisplayName,"Send to")));

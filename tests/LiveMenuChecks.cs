@@ -100,12 +100,24 @@ namespace RightLoom.Tests
 
             var archive = new ProbeResult();
             archive.Items.Add(ProbeItem.Create("剪切(&T)", "cut", false, 0));
-            archive.Items.Add(ProbeItem.Create("全部解压缩(&T)", "Extract", false, 1));
+            archive.Items.Add(ProbeItem.Create("全部解压缩(&T)...", "Extract", false, 1));
             archive.Items.Add(ProbeItem.Create("发送(&S)", "sendto", true, 2));
             archive.Items.Add(ProbeItem.Create("自动解压(&S)", "Auto", false, 3));
             var zipped = builder.Build(zip, archive);
+            var extract = zipped.VisibleItems.Single(r => r.MenuCaption == "全部解压缩(T)...");
+            TestHarness.Require(extract.VendorDisplay == "Windows 内置" && !extract.CanToggle && !extract.CanEditKey,
+                "ZIP Extract remains a built-in even when a static verb has the same name");
             TestHarness.Require(zipped.HotkeySlots[18].State == HotkeyState.Conflict && zipped.HotkeySlots[19].State == HotkeyState.Conflict &&
                 zipped.VisibleItems[3].RegistryEntry.Scope == "Fixture.Archive", "ZIP has its own S and T conflicts");
+
+            var messy = new ProbeResult();
+            var separator = new ProbeItem { IsSeparator = true };
+            messy.Items.AddRange(new[] { separator, new ProbeItem(), archive.Items[0], separator,
+                ProbeItem.Create("   ", "", false, 3), separator, archive.Items[1], separator, separator });
+            var clean = builder.Build(zip, messy);
+            TestHarness.Require(clean.VisibleItems.Select(r => r.DisplayName).SequenceEqual(new[] { "剪切", null, "全部解压缩..." }) &&
+                clean.VisibleItems[1].IsSeparator && clean.HotkeySlots['T'-'A'].Owners.Count == 2,
+                "blank COM rows and redundant dividers disappear without disturbing menu order or keys");
 
             var overrides = new OverrideEngine(f.Gateway, f.User, delegate { });
             string before = f.Snapshot();

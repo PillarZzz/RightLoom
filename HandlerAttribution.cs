@@ -127,7 +127,7 @@ namespace RightLoom
                 Marshal.ThrowExceptionForHR(initialize(instance, parent, data, key == null ? IntPtr.Zero : key.Handle.DangerousGetHandle()));
                 Marshal.ThrowExceptionForHR(Marshal.QueryInterface(instance, ref menuId, out context));
                 var populate = (ShellMenuNative.QueryHandlerMenu)ShellMenuNative.FirstInterfaceMethod(context, typeof(ShellMenuNative.QueryHandlerMenu));
-                string[] labels = MenuProbe.Read(menu => populate(context, menu, 0, 1, 0x7fff, 0)).Items
+                string[] labels = MenuProbe.Read(menu => populate(context, menu, 0, 1, 0x7fff, 0), readIcons: false).Items
                     .Where(i => !i.IsSeparator && !String.IsNullOrWhiteSpace(i.DisplayName))
                     .Select(i => i.DisplayName).ToArray();
                 return labels.Length == 0 ? null : new ProbeAttribution { Clsid = clsid.ToString("B").ToUpperInvariant(), Labels = labels };

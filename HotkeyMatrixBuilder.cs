@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 
@@ -86,7 +85,7 @@ namespace RightLoom
             {
                 if (item.IsModernCommand || String.IsNullOrEmpty(item.Verb) || SystemVerbs.Contains(item.Verb))
                     continue;
-                MenuEntry entry = Only(entries.Where(e => String.Equals(Path.GetFileName(e.Path), item.Verb,
+                MenuEntry entry = Only(entries.Where(e => String.Equals(WindowsRegistryGateway.RegistryLeaf(e.Path), item.Verb,
                     StringComparison.OrdinalIgnoreCase)));
                 if (entry != null)
                     reserved.Add(item, entry);

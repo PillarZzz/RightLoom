@@ -167,7 +167,7 @@ namespace RightLoom
         {
             if (String.IsNullOrEmpty(path) || path.Length < 4 || !Char.IsLetter(path[0]) ||
                 path[1] != ':' || path[2] != '\\' || path.IndexOf(':', 2) >= 0 ||
-                path.IndexOfAny(new[] { '%', '/', '*', '?', '"' }) >= 0)
+                path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || path.IndexOfAny(new[] { '%', '/', '*', '?' }) >= 0)
                 return false;
             var drive = new DriveInfo(path.Substring(0, 3));
             return drive.DriveType == DriveType.Fixed && drive.IsReady;
@@ -175,30 +175,38 @@ namespace RightLoom
 
         private static bool SafePath(string path)
         {
-            if (!FixedLocal(path) || !String.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase))
-                return false;
-            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            if (String.IsNullOrWhiteSpace(windows) || path.StartsWith(windows.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
-                return false;
-            // Look from the root down. A missing path below a junction, offline
-            // placeholder or inaccessible ancestor is not evidence of removal.
-            string current = Path.GetPathRoot(path);
-            foreach (string component in path.Substring(current.Length).Split('\\'))
+            try
             {
-                if (component.Length == 0 || component.EndsWith(" ", StringComparison.Ordinal) ||
-                    component.EndsWith(".", StringComparison.Ordinal) || component.Contains("~"))
+                if (!FixedLocal(path) || !String.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase))
                     return false;
-                current = Path.Combine(current, component);
-                try
+                string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                if (String.IsNullOrWhiteSpace(windows) || path.StartsWith(windows.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                    return false;
+                // Look from the root down. A missing path below a junction, offline
+                // placeholder or inaccessible ancestor is not evidence of removal.
+                string current = Path.GetPathRoot(path);
+                foreach (string component in path.Substring(current.Length).Split('\\'))
                 {
-                    FileAttributes attrs = File.GetAttributes(current);
-                    if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+                    if (component.Length == 0 || component.EndsWith(" ", StringComparison.Ordinal) ||
+                        component.EndsWith(".", StringComparison.Ordinal) || component.Contains("~"))
                         return false;
+                    current = Path.Combine(current, component);
+                    try
+                    {
+                        FileAttributes attrs = File.GetAttributes(current);
+                        if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+                            return false;
+                    }
+                    catch (FileNotFoundException) { break; }
+                    catch (DirectoryNotFoundException) { break; }
                 }
-                catch (FileNotFoundException) { break; }
-                catch (DirectoryNotFoundException) { break; }
+                return true;
             }
-            return true;
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (SecurityException) { return false; }
         }
 
         private static bool MissingOnDisk(string path)

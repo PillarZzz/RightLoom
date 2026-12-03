@@ -7,7 +7,7 @@ using System.Windows;
 
 [assembly: AssemblyTitle(RightLoom.App.FullTitle)]
 [assembly: AssemblyProduct(RightLoom.App.EnglishName)]
-[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.0.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: InternalsVisibleTo("RightLoomChecks")]
 

@@ -69,12 +69,19 @@ namespace RightLoom.Tests
                 Command(@"Classes\*\shell\Relative", @"Z:unknown.exe"),
                 Command(@"Classes\*\shell\UnknownVariable", @"%RIGHTLOOM_NEVER_DEFINED%\bad.exe")
             };
+            seeds.Add(Command(@"Classes\*\shell\MalformedCommand", dir + @"\<bad>|app.exe"));
+            seeds.Add(MenuFixture.Set(Handlers + "MalformedServer", "", MenuFixture.OddId));
+            seeds.Add(MenuFixture.Set(@"Classes\CLSID\" + MenuFixture.OddId + @"\InprocServer32", "", MenuFixture.DirtyServer));
+            TestHarness.Require(Path.GetInvalidPathChars().All(c => !SafeJunkCleaner.FixedLocal(dir + "\\" + c + "app.exe")),
+                "every invalid path character is rejected before drive inspection");
             f.Machine.Apply("junk fixtures", seeds);
             string user = @"Classes\DesktopBackground\shell\UserDead";
             f.User.Apply("user fixture", new[] { Command(user, exe), MenuFixture.Set(user, "Icon", "test,3") });
             var cleaner = new SafeJunkCleaner(f.Gateway, f.User);
             string before = f.Snapshot();
             var found = cleaner.Scan();
+            TestHarness.Require(!found.Any(i => i.Entry.Path.EndsWith("MalformedCommand") || i.Entry.Path.EndsWith("MalformedServer")),
+                "malformed command and DLL paths never qualify as evidence for cleanup");
             TestHarness.Require(found.Count == 7 && found.Count(i => i.Kind == SafeJunkKind.OrphanedStaticCommand) == 3 &&
                 found.Count(i => i.Kind == SafeJunkKind.BrokenComHandler) == 3 &&
                 found.Count(i => i.Kind == SafeJunkKind.DanglingClsidHandler) == 1,

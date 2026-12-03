@@ -125,7 +125,7 @@ namespace RightLoom
                     UserKey = gateway.KeyExists(false, path), MachineKey = gateway.KeyExists(true, path) };
                 if (!entry.UserKey && !entry.MachineKey)
                     return;
-                string name = Path.GetFileName(path);
+                string name = WindowsRegistryGateway.RegistryLeaf(path);
                 if (com)
                     ReadHandler(entry, name, resolver);
                 else
@@ -177,7 +177,7 @@ namespace RightLoom
             catch (Exception error)
             {
                 if (!(error is UnauthorizedAccessException || error is IOException || error is InvalidDataException ||
-                    error is SecurityException))
+                    error is SecurityException || error is ArgumentException || error is NotSupportedException))
                     throw;
                 index.Unreadable.Add(path + " — " + error.Message);
             }

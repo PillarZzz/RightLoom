@@ -77,7 +77,7 @@ namespace RightLoom
             };
             foreach (MenuEntry e in index.Entries.Where(e => e.UserKey && !e.IsCom))
             {
-                var rule = new StaticRule { Scope = e.Scope, Verb = Path.GetFileName(e.Path),
+                var rule = new StaticRule { Scope = e.Scope, Verb = WindowsRegistryGateway.RegistryLeaf(e.Path),
                     Hidden = registry.Read(false, e.Path, "LegacyDisable") != null,
                     Shift = registry.Read(false, e.Path, "Extended") != null };
                 RegistryData caption = registry.Read(false, e.Path, "MUIVerb");

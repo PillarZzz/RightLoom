@@ -28,8 +28,17 @@ namespace RightLoom
                 return false;
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             string path = (entry.Com.Implementation ?? entry.Com.Server).Path;
-            return entry.Com.VendorName != "Microsoft" || String.IsNullOrEmpty(path) ||
-                !Path.GetFullPath(path).StartsWith(windows.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+            if (String.IsNullOrEmpty(path))
+                return true;
+            try
+            {
+                string full = Path.GetFullPath(path);
+                return entry.Com.VendorName != "Microsoft" ||
+                    !full.StartsWith(windows.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (PathTooLongException) { return false; }
         }
 
         internal static void Collect(ProbeTarget target, ProbeResult result, HandlerHints hints)

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -79,7 +78,7 @@ namespace RightLoom
             foreach (ProbeItem item in items.Where(i => !i.IsSeparator && !String.IsNullOrEmpty(i.Verb) &&
                 !IsSystemItem(i) && NormalizeId(i.Verb) == null))
             {
-                MenuEntry match = Unique(active.Where(e => !e.IsCom && Equal(Path.GetFileName(e.Path), item.Verb)));
+                MenuEntry match = Unique(active.Where(e => !e.IsCom && Equal(WindowsRegistryGateway.RegistryLeaf(e.Path), item.Verb)));
                 if (match != null)
                     verbMatches[item] = match;
             }
@@ -198,7 +197,7 @@ namespace RightLoom
             row.IsDefault = item.IsDefault;
             row.Icon = MenuIconExtractor.Decode(item.IconPng);
             if (row.Icon == null && entry != null && !IsSystemItem(item) && !Equal(item.Verb, "open") &&
-                !HotkeyMatrixBuilder.IsSystemVerb(Path.GetFileName(entry.Path)) && !Equal(Path.GetFileName(entry.Path), "open"))
+                !HotkeyMatrixBuilder.IsSystemVerb(WindowsRegistryGateway.RegistryLeaf(entry.Path)) && !Equal(WindowsRegistryGateway.RegistryLeaf(entry.Path), "open"))
                 row.Icon = icons.FromRegistration(entry);
             if (id != null)
             {

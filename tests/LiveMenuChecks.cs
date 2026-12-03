@@ -13,6 +13,7 @@ namespace RightLoom.Tests
 
         internal static void Run(MenuFixture f)
         {
+            MalformedMenus(f);
             AttributionHints();
             var png = ProbeTarget.Preset("png");
             var zip = ProbeTarget.Preset("zip");
@@ -162,6 +163,28 @@ namespace RightLoom.Tests
                 .Count() == 8, "all preset names are accepted");
         }
 
+        private static void MalformedMenus(MenuFixture f)
+        {
+            string tx = f.SeedMalformed();
+            try
+            {
+                var target = ProbeTarget.Preset("png");
+                var index = new FileTypeScanner(f.Gateway).ForTarget(target);
+                var handler = index.Entries.Single(e => e.Path == MenuFixture.OddHandler);
+                TestHarness.Require(index.Unreadable.Count == 0 && !HandlerAttribution.Eligible(handler),
+                    "file target keeps malformed COM registration and excludes it from attribution");
+                var probe = new ProbeResult();
+                probe.Items.Add(ProbeItem.Create("Observed(&Q)", MenuFixture.OddName, false, 0));
+                var menu = new LiveMenuBuilder(f.Gateway).Build(target, probe);
+                TestHarness.Require(menu.VisibleItems.Single().RegistryEntry.Path == MenuFixture.OddVerb,
+                    "live verb matches a punctuated key even with a different observed title");
+                var slots = new HotkeyMatrixBuilder(target.Scene, new ProbeOutcome(probe, "live"), index).Build();
+                TestHarness.Require(slots['Q' - 'A'].Owners.Single().Entry.Path == MenuFixture.OddVerb,
+                    "hotkey owner retains the exact key for a punctuated verb");
+            }
+            finally { f.User.Undo(tx); }
+        }
+
         private static void AttributionHints()
         {
             string system = Path.Combine(Environment.SystemDirectory, "shell32.dll");
@@ -176,6 +199,10 @@ namespace RightLoom.Tests
             var builtin = new MenuEntry { Vendor = vendors.Identify(system) };
             builtin.Com = new ComRegistration { Id = Classic, Server = builtin.Vendor };
             TestHarness.Require(!HandlerAttribution.Eligible(builtin), "Microsoft Windows system DLL is excluded");
+
+            builtin.Vendor.Path = MenuFixture.DirtyServer;
+            TestHarness.Require(!HandlerAttribution.Eligible(builtin),
+                "invalid path during Microsoft handler attribution is ineligible");
 
             var candidates = new List<MenuEntry> { entry };
             var labels = new HashSet<string> { "共享", "文本专属" };

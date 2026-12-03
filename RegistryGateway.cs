@@ -41,6 +41,11 @@ namespace RightLoom
             this.machineHive = machineHive;
         }
 
+        internal static string RegistryLeaf(string path)
+        {
+            return path.Substring(path.LastIndexOf('\\') + 1);
+        }
+
         internal static WindowsRegistryGateway ForSession()
         {
             string token = Environment.GetEnvironmentVariable("RIGHTLOOM_TEST_ID");

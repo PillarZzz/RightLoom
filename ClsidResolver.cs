@@ -101,7 +101,7 @@ namespace RightLoom
                 };
                 // A managed extension can share Microsoft's CLR loader with
                 // every other managed extension. Its assembly owns the verbs.
-                if (String.Equals(System.IO.Path.GetFileName(registration.Server.Path), "mscoree.dll", StringComparison.OrdinalIgnoreCase))
+                if (String.Equals(WindowsRegistryGateway.RegistryLeaf(registration.Server.Path.Replace('/', '\\')), "mscoree.dll", StringComparison.OrdinalIgnoreCase))
                 {
                     Uri codeBase;
                     if (Uri.TryCreate(registry.Text(path + @"\InprocServer32", "CodeBase"), UriKind.Absolute, out codeBase) &&

@@ -64,6 +64,22 @@ namespace RightLoom.Tests
             });
         }
 
+        internal const string OddName = "odd/verb\"<>|";
+        internal const string OddVerb = @"Classes\*\shell\" + OddName;
+        internal const string OddHandler = @"Classes\*\shellex\ContextMenuHandlers\handler-" + OddName;
+        internal const string OddId = "{CD832C35-B853-48E1-8D2E-75456A0DB871}";
+        internal const string DirtyServer = "C:\\broken\"|server\u0001.dll";
+
+        internal string SeedMalformed()
+        {
+            return User.Apply("malformed registrations", new[] {
+                Set(OddVerb, "MUIVerb", "Fixture command"),
+                Set(OddVerb + @"\command", "", @"C:\<bad>|app.exe"),
+                Set(OddHandler, "", OddId),
+                Set(@"Classes\CLSID\" + OddId + @"\InprocServer32", "", DirtyServer)
+            });
+        }
+
         internal static RegistryOp Set(string key, string name, string value)
         {
             return RegistryOp.Set(key, name, value, RegistryValueKind.String);
@@ -114,6 +130,7 @@ namespace RightLoom.Tests
                 MnemonicParser.Rewrite("R&&D（&Y）", null) == "R&&D" &&
                 MnemonicParser.Display("R&&D") == "R&D", "replace, remove and preserve literal ampersands");
 
+            Malformed(fixture);
             string before = fixture.Snapshot();
             MenuIndex index = fixture.Scanner.ScanAsync().GetAwaiter().GetResult();
             check(index.Unreadable.Count == 0 && before == fixture.Snapshot(), "background scanning is read-only");
@@ -150,6 +167,32 @@ namespace RightLoom.Tests
             fixture.User.Apply("invalid server", new[] { MenuFixture.Set(@"Classes\CLSID\" + MenuFixture.Missing + @"\InprocServer32", "", broken) });
             check(fixture.Scanner.Scan().Entries.Any(e => e.Ghost && e.Vendor.InvalidLibrary && !e.Vendor.Missing),
                 "refreshed index detects a present but invalid DLL without loading it");
+        }
+
+        private static void Malformed(MenuFixture fixture)
+        {
+            string tx = fixture.SeedMalformed();
+            try
+            {
+                MenuIndex index = fixture.Scanner.Scan();
+                TestHarness.Require(index.Unreadable.Count == 0 &&
+                    index.Entries.Single(e => e.Path == MenuFixture.OddVerb).Command == @"C:\<bad>|app.exe" &&
+                    index.Entries.Single(e => e.Path == MenuFixture.OddHandler).Com.Id == MenuFixture.OddId,
+                    "scan preserves registry punctuation and malformed command and COM entries");
+                var resolver = new ClsidResolver(new MergedRegistry(fixture.Gateway), new VendorIdentifier());
+                ComRegistration registration = resolver.Resolve(MenuFixture.OddId);
+                TestHarness.Require(registration.Server.Unreadable && registration.Server.Path == MenuFixture.DirtyServer,
+                    "malformed COM server remains inspectable without resolving a managed assembly");
+                string file = Path.Combine(TestHarness.Sandbox, "punctuation.json");
+                new ProfileExporter(fixture.Gateway, fixture.User, TestHarness.Sandbox, TestHarness.Shipped).Export(file);
+                TestHarness.Require(ProfileExporter.Read(file).StaticRules.Any(r => r.Verb == MenuFixture.OddName),
+                    "exported rule preserves the exact registry key name");
+                foreach (Exception error in new Exception[] { new ArgumentException(), new NotSupportedException(), new PathTooLongException() })
+                    RegistryScanner.ReadBranch(index, MenuFixture.OddVerb, delegate { throw error; });
+                TestHarness.Require(index.Unreadable.Count == 3 && index.Unreadable.All(s => s.StartsWith(MenuFixture.OddVerb)),
+                    "each rejected registry read records its source path");
+            }
+            finally { fixture.User.Undo(tx); }
         }
 
         private static void CheckScene(List<MenuEntry> entries, MenuScene scene, params string[] expected)

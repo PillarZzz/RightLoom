@@ -30,7 +30,8 @@ namespace RightLoom.Tests
             return fixture.Scanner.Scan().Entries.Single(e => e.Path == path);
         }
 
-        private void Pair(string label, Func<string> enable, Func<string> disable, Action on, Action off)
+        private void Pair(string label, Func<string> enable, Func<string> disable, Action on, Action off,
+            bool restoresOriginalOnDisable = true)
         {
             string before = fixture.Snapshot();
             int initial = notifications;
@@ -39,7 +40,7 @@ namespace RightLoom.Tests
             string enabled = fixture.Snapshot();
             string second = disable();
             off();
-            TestHarness.Require(notifications == initial + 2 && before == fixture.Snapshot(), label + " on/off round trip");
+            TestHarness.Require(notifications == initial + 2 && (!restoresOriginalOnDisable || before == fixture.Snapshot()), label + " on/off round trip");
             TestHarness.Require(store.Undo(second) && enabled == fixture.Snapshot(), label + " undo off restores entire tree");
             TestHarness.Require(store.Undo(first) && before == fixture.Snapshot(), label + " undo on restores entire tree");
         }
@@ -104,8 +105,9 @@ namespace RightLoom.Tests
                 },
                 delegate
                 {
-                    TestHarness.Require(!classic.Enabled() && !fixture.Gateway.KeyExists(false, ClassicMenuService.Key),
-                    "remove empty classic menu registration");
+                    TestHarness.Require(!classic.Enabled() && !fixture.Gateway.KeyExists(false, ClassicMenuService.Key) &&
+                        !fixture.Gateway.KeyExists(false, ClassicMenuService.Key.Substring(0, ClassicMenuService.Key.LastIndexOf('\\'))),
+                        "remove empty classic menu registration and CLSID");
                 });
             fixture.User.Apply("existing values", new[]
             {
@@ -119,8 +121,10 @@ namespace RightLoom.Tests
                 },
                 delegate
                 {
-                    TestHarness.Require(!classic.Enabled(), "restore prior nonempty default");
-                });
+                    TestHarness.Require(fixture.Gateway.Read(false, ClassicMenuService.Key, "") == null &&
+                        fixture.Gateway.Read(false, ClassicMenuService.Key, "unrelated") != null,
+                        "remove the default while preserving unrelated values");
+                }, false);
 
             fixture.User.Apply("empty pre-existing server key", new[]
             {
@@ -134,9 +138,9 @@ namespace RightLoom.Tests
                 },
                 delegate
                 {
-                    TestHarness.Require(fixture.Gateway.KeyExists(false, ClassicMenuService.Key),
-                    "switching back preserves a previously empty key");
-                });
+                    TestHarness.Require(!fixture.Gateway.KeyExists(false, ClassicMenuService.Key),
+                        "switching back prunes the empty server key");
+                }, false);
             before = fixture.Snapshot();
             MenuEntry locked = Find(@"Classes\Folder\shellex\ContextMenuHandlers\Ghost");
             bool refused = false;
@@ -162,82 +166,77 @@ namespace RightLoom.Tests
 
         private sealed class FakeShell : IExplorerShellControl
         {
-            internal bool Desktop = true;
-            internal bool Busy, FailExit, AutoRestart, FailStart, MissingAfterStart;
-            internal int Starts, Requests, Waits, Delays;
+            internal int DesktopAt = Int32.MaxValue, TrayAt = Int32.MaxValue;
+            internal bool FailExit, FailStart, MissingTrayAfterStart;
+            internal int Stops, Starts, Elapsed, StartedAt;
 
-            public IntPtr ShellWindow()
+            public void StopSessionExplorers()
             {
-                return Desktop ? new IntPtr(7) : IntPtr.Zero;
-            }
-
-            public void RequestExit(IntPtr desktop)
-            {
-                if (desktop != new IntPtr(7))
-                    throw new InvalidOperationException("Unexpected desktop.");
-                Requests++;
+                Stops++;
                 if (FailExit)
-                {
-                    Desktop = false;
                     throw new IOException("Simulated shutdown failure.");
-                }
             }
 
-            public bool WaitForOriginalExit(int milliseconds)
+            public bool ShellReady()
             {
-                if (milliseconds != 100)
-                    throw new InvalidOperationException("Unexpected polling interval.");
-                Waits++;
-                Desktop = Busy || AutoRestart;
-                return !Busy;
+                return Stops == 0 || (Elapsed >= DesktopAt && Elapsed >= TrayAt);
             }
 
             public void StartShell()
             {
                 Starts++;
+                StartedAt = Elapsed;
                 if (FailStart)
                     throw new IOException("Simulated start failure.");
+                DesktopAt = Elapsed + 100;
+                if (!MissingTrayAfterStart)
+                    TrayAt = Elapsed + 300;
             }
 
             public void Delay(int milliseconds)
             {
-                if (milliseconds != 100)
-                    throw new InvalidOperationException("Unexpected recovery interval.");
-                Delays++;
-                Desktop = !MissingAfterStart;
+                if (milliseconds != 100 && !(milliseconds == 400 && Elapsed == 2500 && Starts == 0))
+                    throw new InvalidOperationException("Unexpected polling interval.");
+                Elapsed += milliseconds;
             }
         }
 
         private static void CheckExplorerRestart()
         {
-            var shell = new FakeShell();
-            TestHarness.Require(ExplorerRestart.Run(shell) == ExplorerRestartResult.Restarted &&
-                shell.Requests == 1 && shell.Starts == 1 && shell.Delays == 1 && shell.Desktop,
-                "graceful shell exit starts Explorer once and waits for its desktop");
+            foreach (int trayAt in new[] { 500, 2500, 2800 })
+            {
+                var automatic = new FakeShell { DesktopAt = 100, TrayAt = trayAt };
+                TestHarness.Require(ExplorerRestart.Run(automatic) == ExplorerRestartResult.Restarted &&
+                    automatic.Stops == 1 && automatic.Starts == 0 &&
+                    automatic.Elapsed == (trayAt > 2500 ? 2900 : trayAt),
+                    "Winlogon restores both windows without a duplicate launch");
+            }
 
-            shell = new FakeShell { Busy = true };
-            TestHarness.Require(ExplorerRestart.Run(shell) == ExplorerRestartResult.Busy && shell.Requests == 1 &&
-                shell.Waits == 40 && shell.Starts == 0 && shell.Desktop, "busy shell stays running after four seconds");
+            var shell = new FakeShell { DesktopAt = 100 };
+            TestHarness.Require(ExplorerRestart.Run(shell) == ExplorerRestartResult.Restarted &&
+                shell.Stops == 1 && shell.Starts == 1 && shell.StartedAt == 2900 && shell.Elapsed == 3200,
+                "missing taskbar triggers one fallback after the native recovery and release waits");
+
+            var start = WindowsExplorerShellControl.ShellStartInfo();
+            TestHarness.Require(!start.UseShellExecute && start.WorkingDirectory == Environment.SystemDirectory &&
+                start.FileName == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                "fallback uses CreateProcess with system working directory and absolute Explorer path");
 
             shell = new FakeShell { FailExit = true };
             bool failed = false;
             try { ExplorerRestart.Run(shell); }
             catch (IOException) { failed = true; }
-            TestHarness.Require(failed && shell.Starts == 1 && shell.Desktop,
-                "shutdown exception propagates only after the missing desktop is restored");
-
-            shell = new FakeShell { AutoRestart = true };
-            TestHarness.Require(ExplorerRestart.Run(shell) == ExplorerRestartResult.Restarted && shell.Starts == 0,
-                "Windows replacement desktop needs no duplicate launch");
+            TestHarness.Require(failed && shell.Stops == 1 && shell.StartedAt == 2900 &&
+                shell.Starts == 1 && shell.ShellReady(), "restore the shell before reporting the shutdown error");
 
             foreach (bool failStart in new[] { false, true })
             {
-                shell = new FakeShell { Desktop = false, FailStart = failStart, MissingAfterStart = true };
+                shell = new FakeShell { FailStart = failStart, MissingTrayAfterStart = true };
                 bool guided = false;
                 try { ExplorerRestart.Run(shell); }
-                catch (InvalidOperationException error) { guided = error.Message == ExplorerRestart.RecoveryMessage; }
-                TestHarness.Require(guided && shell.Requests == 0 && shell.Starts == 1 &&
-                    shell.Delays == (failStart ? 0 : 40), "missing desktop has bounded recovery and manual launch guidance");
+                catch (InvalidOperationException error) { guided = error.Message.Contains("Ctrl+Shift+Esc"); }
+                TestHarness.Require(guided && shell.Starts == 1 && shell.StartedAt == 2900 &&
+                    shell.Elapsed == (failStart ? 2900 : 7900), "bounded fallback gives manual recovery guidance");
             }
         }
 

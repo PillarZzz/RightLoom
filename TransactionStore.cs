@@ -113,7 +113,7 @@ namespace RightLoom
         }
 
         internal string SetOverride(string summary, string path, string name, RegistryData desired,
-            string[] unmanagedCleanup = null, bool presenceOnly = false)
+            string[] emptyKeysToPrune = null, bool presenceOnly = false)
         {
             return WithHistory(delegate (List<Transaction> history)
             {
@@ -125,17 +125,10 @@ namespace RightLoom
                 List<string> prune = new List<string>();
                 if (desired == null && current != null)
                 {
-                    RegistryOp prior = previous.LastOrDefault(op => Same(op.Path, path) && Same(op.Name, name));
-                    bool ownedValue = prior != null && RegistryData.Equal(current, prior.NewData);
-                    if (unmanagedCleanup != null && ownedValue)
-                        desired = prior.UndoData;
-                    if (desired == null)
-                    {
-                        prune.AddRange(previous.SelectMany(op => op.CleanupKeys)
-                            .Where(p => Same(p, path) || path.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)));
-                        if (unmanagedCleanup != null && !ownedValue)
-                            prune.AddRange(unmanagedCleanup);
-                    }
+                    prune.AddRange(previous.SelectMany(op => op.CleanupKeys)
+                        .Where(p => Same(p, path) || path.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)));
+                    if (emptyKeysToPrune != null)
+                        prune.AddRange(emptyKeysToPrune);
                 }
                 if (RegistryData.Equal(current, desired))
                     return null;

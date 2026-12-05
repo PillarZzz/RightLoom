@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,17 +10,30 @@ namespace RightLoom
 {
     internal sealed partial class MainWindow : Window
     {
-        private void RestartExplorer()
+        private async Task RestartExplorer()
         {
-            var result = classic.RestartExplorer(() => ModalDialog.Ask(this, look, "重启资源管理器？",
-                "桌面和任务栏会暂时消失。请先完成文件复制、移动等操作。如果资源管理器正忙，会保留当前桌面。", true));
-            if (result == ExplorerRestartResult.Restarted)
-                restartNotice.Visibility = Visibility.Collapsed;
-            else if (result == ExplorerRestartResult.Busy &&
-                ModalDialog.Ask(this, look, "资源管理器正忙", ExplorerRestart.BusyMessage + "要打开任务管理器查看吗？", true))
+            if (!restartNotice.IsEnabled)
+                return;
+            restartNotice.IsEnabled = false;
+            try
             {
-                string taskManager = System.IO.Path.Combine(Environment.SystemDirectory, "taskmgr.exe");
-                using (System.Diagnostics.Process.Start(taskManager)) { }
+                if (!ModalDialog.Ask(this, look, "重启资源管理器？",
+                    "将关闭当前打开的文件夹窗口并由 Windows 重新启动资源管理器；请先完成文件复制或移动。", true))
+                    return;
+
+                status.Text = "正在重启资源管理器…";
+                await Task.Run(() => classic.RestartExplorer(() => true));
+                restartNotice.Visibility = Visibility.Collapsed;
+                status.Text = "资源管理器已重启";
+            }
+            catch (Exception error)
+            {
+                status.Text = "资源管理器重启未完成";
+                ModalDialog.Ask(this, look, status.Text, error.Message, false);
+            }
+            finally
+            {
+                restartNotice.IsEnabled = true;
             }
         }
 

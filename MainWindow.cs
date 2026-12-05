@@ -146,7 +146,7 @@ namespace RightLoom
             var saved = Look.Text("更改已保存，若右键尚未生效可",13,"Ink");
             saved.VerticalAlignment = VerticalAlignment.Center;
             restartTools.Children.Add(saved);
-            restartTools.Children.Add(Look.ButtonFor("重启资源管理器", () => Execute(RestartExplorer)));
+            restartTools.Children.Add(Look.ButtonFor("重启资源管理器", async () => await RestartExplorer()));
             restartTools.Children.Add(Look.ButtonFor("稍后", () => restartNotice.Visibility = Visibility.Collapsed));
             restartNotice = Look.Surface(restartTools,"Selected",new Thickness(0));
             restartNotice.Padding = new Thickness(16,4,12,4);
@@ -206,6 +206,11 @@ namespace RightLoom
             Loaded += delegate
             {
                 RefreshScan();
+            };
+            Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                if (!restartNotice.IsEnabled)
+                    e.Cancel = true;
             };
             Closed += delegate
             {
